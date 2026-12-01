@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { Period } from "@/lib/period";
+import type { RecordStatus } from "@/lib/labels";
 
 /** One ops.departments row as picker/filter options cross the RSC boundary */
 export type DepartmentOption = {
@@ -9,13 +10,60 @@ export type DepartmentOption = {
   name: string;
 };
 
-/** All departments for pickers/filters (sort_order first, then code) */
+/** All ACTIVE departments for pickers/filters (sort_order first, then code).
+ *  INACTIVE departments drop out of every surface - an off filter condition */
 export async function listDepartmentOptions(): Promise<DepartmentOption[]> {
   return prisma.$queryRaw<DepartmentOption[]>`
     SELECT id::text, code, name
     FROM ops.departments
+    WHERE status = 'ACTIVE'
     ORDER BY sort_order, code
   `;
+}
+
+/** Full roster for the admin page (INACTIVE rows included - that's the point) */
+export type DepartmentRow = {
+  id: string;
+  code: string;
+  name: string;
+  sort_order: number;
+  notes: string | null;
+  status: RecordStatus;
+  /** Assigned ACTIVE drivers / trucks (the dimension's current footprint) */
+  driver_count: number;
+  truck_count: number;
+  /** Accounts granted this department (isolation admins care about this) */
+  account_count: number;
+};
+
+export async function listDepartments(): Promise<DepartmentRow[]> {
+  return prisma.$queryRaw<DepartmentRow[]>`
+    SELECT d.id::text, d.code, d.name, d.sort_order, d.notes, d.status::text AS status,
+           (SELECT count(*) FROM ops.drivers x
+            WHERE x.department_id = d.id AND x.status = 'ACTIVE')::int AS driver_count,
+           (SELECT count(*) FROM ops.trucks x
+            WHERE x.department_id = d.id AND x.status = 'ACTIVE')::int AS truck_count,
+           (SELECT count(*) FROM common.user_departments g
+            WHERE g.department_id = d.id)::int AS account_count
+    FROM ops.departments d
+    ORDER BY d.status = 'ACTIVE' DESC, d.sort_order, d.code
+  `;
+}
+
+export async function getDepartmentById(id: string): Promise<DepartmentRow | null> {
+  const rows = await prisma.$queryRaw<DepartmentRow[]>`
+    SELECT d.id::text, d.code, d.name, d.sort_order, d.notes, d.status::text AS status,
+           (SELECT count(*) FROM ops.drivers x
+            WHERE x.department_id = d.id AND x.status = 'ACTIVE')::int AS driver_count,
+           (SELECT count(*) FROM ops.trucks x
+            WHERE x.department_id = d.id AND x.status = 'ACTIVE')::int AS truck_count,
+           (SELECT count(*) FROM common.user_departments g
+            WHERE g.department_id = d.id)::int AS account_count
+    FROM ops.departments d
+    WHERE d.id = ${id}::bigint
+    LIMIT 1
+  `;
+  return rows[0] ?? null;
 }
 
 /**

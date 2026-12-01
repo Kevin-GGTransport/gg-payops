@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   BookOpen,
+  Building2,
   Calculator,
   ChevronRight,
   LayoutDashboard,
@@ -74,6 +75,7 @@ const GROUPS: MenuGroup[] = [
     label: "基础数据",
     items: [
       { href: "/dashboard/wage-rules", label: "工资规则", icon: BookOpen, permission: "wage_rule.read" },
+      { href: "/dashboard/departments", label: "部门管理", icon: Building2, permission: "department.read" },
       { href: "/dashboard/drivers", label: "司机管理", icon: UserRound, permission: "driver.read" },
       { href: "/dashboard/trucks", label: "车辆管理", icon: Truck, permission: "truck.read" },
       { href: "/dashboard/locations", label: "位置管理", icon: MapPin, permission: "location.read" },

@@ -96,38 +96,6 @@ export async function saveDriver(formData: FormData) {
   redirect(withFlash("/dashboard/drivers", returnTo, "saved"));
 }
 
-/**
- * Minimal department create (rare admin operation; renames/deletes stay
- * SQL-side per the seed file's header note). Runs on the drivers page header.
- */
-export async function createDepartment(formData: FormData) {
-  await requirePermission("driver.write");
-
-  const code = str(formData, "code").trim();
-  const name = str(formData, "name").trim() || code;
-  const sortRaw = Number.parseInt(str(formData, "sort_order") || "0", 10);
-  const sortOrder = Number.isFinite(sortRaw) ? sortRaw : 0;
-  const returnTo = str(formData, "return_to");
-
-  if (!code) {
-    backWithError("department_missing_code", formData);
-  }
-
-  const inserted = await prisma.$executeRaw`
-    INSERT INTO ops.departments(code, name, sort_order)
-    SELECT ${code}, ${name}, ${sortOrder}
-    WHERE NOT EXISTS (SELECT 1 FROM ops.departments WHERE code = ${code})
-  `;
-  if (inserted === 0) {
-    backWithError("department_duplicate_code", formData);
-  }
-
-  revalidatePath("/dashboard/drivers");
-  revalidatePath("/dashboard/trucks");
-  revalidatePath("/dashboard/accounts");
-  redirect(withFlash("/dashboard/drivers", returnTo, "saved"));
-}
-
 export async function setDriverStatus(formData: FormData) {
   await setRecordStatus(formData, {
     permission: "driver.write",

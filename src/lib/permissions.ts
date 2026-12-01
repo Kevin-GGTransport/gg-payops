@@ -47,11 +47,11 @@ const loadRbac = cache(
          WHERE ur2.user_id = u.id) AS codes,
         (SELECT array_agg(d.id::text ORDER BY d.sort_order, d.code)
          FROM common.user_departments ud
-         JOIN ops.departments d ON d.id = ud.department_id
+         JOIN ops.departments d ON d.id = ud.department_id AND d.status = 'ACTIVE'
          WHERE ud.user_id = u.id) AS department_ids,
         (SELECT array_agg(d2.code ORDER BY d2.sort_order, d2.code)
          FROM common.user_departments ud2
-         JOIN ops.departments d2 ON d2.id = ud2.department_id
+         JOIN ops.departments d2 ON d2.id = ud2.department_id AND d2.status = 'ACTIVE'
          WHERE ud2.user_id = u.id) AS department_codes
       FROM common.users u
       WHERE u.id = ${user.id}::bigint AND u.is_active = true
@@ -177,6 +177,7 @@ const NAV_ORDER: readonly NavTarget[] = [
   { href: "/dashboard/trips", permission: "trip.read" },
   { href: "/dashboard/stats", permission: "report.read" },
   { href: "/dashboard/wage-rules", permission: "wage_rule.read" },
+  { href: "/dashboard/departments", permission: "department.read" },
   { href: "/dashboard/drivers", permission: "driver.read" },
   { href: "/dashboard/trucks", permission: "truck.read" },
   { href: "/dashboard/locations", permission: "location.read" },

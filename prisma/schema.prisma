@@ -26,15 +26,19 @@ model User {
   @@schema("common")
 }
 
-/// Regional department (SAV / PA / LA). Drivers/trucks belong to one; accounts
-/// are granted many-to-many via UserDepartment. raw-SQL access only.
+/// Regional department (CA / SAV / PA / LA). Drivers/trucks belong to one;
+/// accounts are granted many-to-many via UserDepartment. Managed on the
+/// /dashboard/departments page; INACTIVE drops out of every picker/filter and
+/// out of grant resolution. raw-SQL access only.
 model Department {
-  id        BigInt   @id @default(autoincrement()) @db.BigInt
-  code      String   @unique @db.VarChar(16)
-  name      String   @db.VarChar(60)
-  sortOrder Int      @default(0) @map("sort_order")
-  notes     String?  @db.VarChar(255)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id        BigInt       @id @default(autoincrement()) @db.BigInt
+  code      String       @unique @db.VarChar(16)
+  name      String       @db.VarChar(60)
+  sortOrder Int          @default(0) @map("sort_order")
+  notes     String?      @db.VarChar(255)
+  status    RecordStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("departments")
   @@schema("ops")

@@ -51,7 +51,7 @@ SELECT 'SAV 工资规则', 'ACTIVE', dep.id, NULL,
 FROM ops.departments dep
 CROSS JOIN pay.wage_rule_versions g
 WHERE dep.code = 'SAV'
-  AND g.status = 'ACTIVE' AND g.department_id IS NULL
+  AND g.status = 'ACTIVE' AND g.department_id = (SELECT id FROM ops.departments WHERE code = 'CA')
   AND NOT EXISTS (
     SELECT 1 FROM pay.wage_rule_versions v
     WHERE v.department_id = dep.id AND COALESCE(v.vehicle_class, '') = '' AND v.status = 'ACTIVE'
@@ -64,7 +64,12 @@ SELECT v.id, p.driver_id, p.unit, p.from_location_id, p.to_location_id,
        p.from_tag, p.to_tag, p.operation, p.label, p.driver_amount, p.owner_amount
 FROM pay.wage_rule_versions v
 JOIN pay.wage_rule_prices p ON p.version_id = (
-  SELECT id FROM pay.wage_rule_versions WHERE status = 'ACTIVE' AND department_id IS NULL LIMIT 1
+  -- The param source is CA's ACTIVE version (the legacy fleet's baseline):
+  -- the NULL slot is empty by the time this runs (the CA move above took it)
+  SELECT id FROM pay.wage_rule_versions
+  WHERE status = 'ACTIVE'
+    AND department_id = (SELECT id FROM ops.departments WHERE code = 'CA')
+  LIMIT 1
 )
 WHERE v.department_id = (SELECT id FROM ops.departments WHERE code = 'SAV')
   AND COALESCE(v.vehicle_class, '') = '' AND v.status = 'ACTIVE'
@@ -94,7 +99,7 @@ SELECT 'PA 工资规则', 'ACTIVE', dep.id, NULL,
 FROM ops.departments dep
 CROSS JOIN pay.wage_rule_versions g
 WHERE dep.code = 'PA'
-  AND g.status = 'ACTIVE' AND g.department_id IS NULL
+  AND g.status = 'ACTIVE' AND g.department_id = (SELECT id FROM ops.departments WHERE code = 'CA')
   AND NOT EXISTS (
     SELECT 1 FROM pay.wage_rule_versions v
     WHERE v.department_id = dep.id AND COALESCE(v.vehicle_class, '') = '' AND v.status = 'ACTIVE'
@@ -126,7 +131,7 @@ SELECT 'LA 工资规则', 'ACTIVE', dep.id, NULL,
 FROM ops.departments dep
 CROSS JOIN pay.wage_rule_versions g
 WHERE dep.code = 'LA'
-  AND g.status = 'ACTIVE' AND g.department_id IS NULL
+  AND g.status = 'ACTIVE' AND g.department_id = (SELECT id FROM ops.departments WHERE code = 'CA')
   AND NOT EXISTS (
     SELECT 1 FROM pay.wage_rule_versions v
     WHERE v.department_id = dep.id AND COALESCE(v.vehicle_class, '') = '' AND v.status = 'ACTIVE'
@@ -156,7 +161,7 @@ SELECT 'SAV 小车规则', 'ACTIVE', dep.id, 'SMALL', 'MILEAGE',
 FROM ops.departments dep
 CROSS JOIN pay.wage_rule_versions g
 WHERE dep.code = 'SAV'
-  AND g.status = 'ACTIVE' AND g.department_id IS NULL
+  AND g.status = 'ACTIVE' AND g.department_id = (SELECT id FROM ops.departments WHERE code = 'CA')
   AND NOT EXISTS (
     SELECT 1 FROM pay.wage_rule_versions v
     WHERE v.department_id = dep.id AND COALESCE(v.vehicle_class, '') = 'SMALL' AND v.status = 'ACTIVE'

@@ -5,7 +5,6 @@ import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
 import { DriverTypeCards } from "@/components/choice-cards";
 import { FormGrid, TextField, DateField, TextareaField, CheckboxField, SelectField, SubmitButton, FormError } from "@/components/form-fields";
-import { SubmitButton as PendingSubmitButton } from "@/components/submit-button";
 import { FlashToast } from "@/components/flash-toast";
 import { ToolbarSearch, ToolbarTabs } from "@/components/crud-toolbar";
 import { requirePermission, getUserDepartmentIds, getUserPermissions } from "@/lib/permissions";
@@ -19,16 +18,14 @@ import {
 } from "@/lib/labels";
 import { listDrivers, getDriverById, driverTypeCounts } from "@/lib/queries/drivers";
 import { listDepartmentOptions } from "@/lib/queries/departments";
-import { saveDriver, createDepartment } from "./actions";
+import { saveDriver } from "./actions";
 import { DriversTable } from "./drivers-table";
 
 export const metadata: Metadata = { title: "司机管理 · G&G PayOps" };
 
 const ERROR_MESSAGES: Record<string, string> = {
   missing_name: "请填写姓名。",
-  missing_type: "请选择人员类型：司机或车主。",
-  department_missing_code: "新增部门请填写代号。",
-  department_duplicate_code: "该部门代号已存在。"
+  missing_type: "请选择人员类型：司机或车主。"
 };
 
 export default async function DriversPage({
@@ -114,33 +111,9 @@ export default async function DriversPage({
         description="登记司机与车主档案，作为行程录入和计薪的基础数据。"
         actions={
           canWrite ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Link className="button button-quiet" href={`/dashboard/drivers?${modalParams.toString()}`}>
-                新增登记
-              </Link>
-              {/* Minimal department create (rename/delete stays SQL-side, see
-                  prisma/seed-2026-11-departments.sql header) */}
-              <form action={createDepartment} className="flex items-center gap-1.5">
-                <input type="hidden" name="return_to" value={returnTo} />
-                <input
-                  name="code"
-                  required
-                  maxLength={16}
-                  placeholder="部门代号，如 SAV"
-                  aria-label="新增部门代号"
-                  className="h-9 w-32 rounded-md border border-line bg-card px-2.5 text-[13px]"
-                />
-                <input
-                  name="name"
-                  maxLength={60}
-                  placeholder="名称（可空）"
-                  aria-label="新增部门名称"
-                  className="h-9 w-36 rounded-md border border-line bg-card px-2.5 text-[13px]"
-                />
-                <input type="hidden" name="sort_order" value="0" />
-                <PendingSubmitButton className="button button-quiet" pendingLabel="创建中…">新增部门</PendingSubmitButton>
-              </form>
-            </div>
+            <Link className="button button-quiet" href={`/dashboard/drivers?${modalParams.toString()}`}>
+              新增登记
+            </Link>
           ) : undefined
         }
       />
