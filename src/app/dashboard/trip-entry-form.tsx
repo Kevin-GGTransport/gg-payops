@@ -2322,10 +2322,12 @@ export function TripEntryForm({
   /**
    * Draft restore, post-mount: reading localStorage during the first render
    * would mismatch the SSR html (hydration error), so the sheet starts blank
-   * and swaps to the draft here. Server refill params win - a submit clears
-   * the draft, so both only coexist when the URL was opened stale. Restored
-   * groups get fresh high ids so every GroupSection mounts new (their row
-   * defaults are one-shot state that a reused instance would ignore).
+   * and swaps to the draft here. Server refill params win - the draft now
+   * deliberately survives failed submits (only the success redirect clears
+   * it, see submitEntry), so after an auth bounce the clerk relogs in and
+   * their sheet comes back. Restored groups get fresh high ids so every
+   * GroupSection mounts new (their row defaults are one-shot state that a
+   * reused instance would ignore).
    */
   /* eslint-disable react-hooks/set-state-in-effect -- one-shot client-only restore; reading localStorage during render would mismatch SSR html */
   React.useEffect(() => {
@@ -2373,6 +2375,33 @@ export function TripEntryForm({
     window.clearTimeout(saveTimer.current);
     clearEntryDraft();
     window.location.reload();
+  }
+
+  /**
+   * Wrapped entry submit: NEXT_REDIRECT rejections are the action's normal
+   * exit, and only the success redirect (?saved=) may drop the local draft -
+   * friendly refills (error=) and auth bounces (/sign-in) must keep it so the
+   * clerk's unsaved work survives whatever went wrong. The error is rethrown
+   * untouched so React's router still performs the navigation.
+   */
+  async function submitEntry(formData: FormData) {
+    try {
+      await addTripsBatch(formData);
+    } catch (error) {
+      // Redirect errors carry their destination in `digest` (not on the Error
+      // type - Next injects it); read it without trusting the shape
+      const digest =
+        error instanceof Error ? (error as Error & { digest?: unknown }).digest : undefined;
+      if (typeof digest === "string" && digest.startsWith("NEXT_REDIRECT")) {
+        // digest format: NEXT_REDIRECT;<replace|push>;<url>;<status>[;<nonce>]
+        const dest = digest.split(";")[2] ?? "";
+        if (/^\/dashboard(\?|$)/.test(dest) && dest.includes("saved=")) {
+          window.clearTimeout(saveTimer.current);
+          clearEntryDraft();
+        }
+      }
+      throw error;
+    }
   }
 
   /**
@@ -2505,7 +2534,7 @@ export function TripEntryForm({
   return (
     <form
       ref={formRef}
-      action={addTripsBatch}
+      action={submitEntry}
       aria-label="录入行程"
       onChange={e => {
         // Photo-panel events bubble too (it lives inside the form); those
@@ -2516,11 +2545,10 @@ export function TripEntryForm({
         }
       }}
       onSubmit={() => {
-        // Submitting either button hands every value to the server action;
-        // success refills leftovers via redirect params and failure refills
-        // everything, so the local draft must not outlive this submit
+        // Stop the save debounce so a stale write can't race the submit; the
+        // draft itself lives until the success redirect confirms the save
+        // (see submitEntry - failures and auth bounces must keep it)
         window.clearTimeout(saveTimer.current);
-        clearEntryDraft();
       }}
     >
       <div className="panel">
