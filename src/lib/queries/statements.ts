@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { Period } from "@/lib/period";
 import type { DriverType, StatementStatus } from "@/lib/labels";
+import { departmentScopeClause } from "@/lib/queries/departments";
 
 /**
  * One driver's period rollup as shown on the payroll page. `status === null`
@@ -13,6 +14,9 @@ export type StatementRow = {
   driver_id: string;
   full_name: string;
   driver_type: DriverType;
+  /** The driver's current department (attribution, not a pay snapshot) */
+  department_id: string | null;
+  department_code: string | null;
   period_start: string;
   period_end: string;
   status: StatementStatus | null;
@@ -25,6 +29,10 @@ export type StatementRow = {
   total_pay: string;
   /** Owner fuel subsidy of the period (live in DRAFT, frozen once checked) */
   total_fuel_subsidy: string;
+  /** Version-config subsidies (live in DRAFT, frozen once checked) */
+  total_weekend_subsidy: string;
+  total_unload_subsidy: string;
+  total_attendance_subsidy: string;
   /** Signed net of custom fees (ADD minus SUB); stays editable after verify */
   total_custom_fees: string;
   /** Custom fee rows as stored (jsonb array; parse via parseCustomFees) */
@@ -72,10 +80,26 @@ export type SnapshotFuelRow = {
   amount: number;
 };
 
+/** The subsidy totals as frozen at verification (0038+ snapshots only) */
+export type SnapshotSubsidies = {
+  weekend: number;
+  unload: number;
+  attendance: number;
+};
+
+/** One attendance day mark as frozen at verification (0038+ snapshots only) */
+export type SnapshotDayMark = {
+  date: string;
+  fullAttendance: boolean;
+};
+
 /** The whole verification-time snapshot stored on the statement row */
 export type VerifySnapshot = {
   legs: SnapshotLeg[];
   fuel: SnapshotFuelRow[];
+  /** Optional: legacy DONE snapshots (pre-0038) carry no subsidy block */
+  subsidies?: SnapshotSubsidies;
+  dayMarks?: SnapshotDayMark[];
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -131,7 +155,37 @@ export function parseVerifySnapshot(value: unknown): VerifySnapshot | null {
     }
     parsedFuel.push({ stateCode, gallons, miles, amount });
   }
-  return { legs: parsedLegs, fuel: parsedFuel };
+  // Optional blocks: legacy snapshots (pre-0038) carry neither - their absence
+  // is meaningful (no retroactive money), never an error
+  let subsidies: SnapshotSubsidies | undefined;
+  const rawSubsidies = value.subsidies;
+  if (rawSubsidies !== undefined) {
+    if (!isRecord(rawSubsidies)) return null;
+    const weekend = rawSubsidies.weekend;
+    const unload = rawSubsidies.unload;
+    const attendance = rawSubsidies.attendance;
+    if (
+      typeof weekend !== "number" ||
+      typeof unload !== "number" ||
+      typeof attendance !== "number"
+    ) {
+      return null;
+    }
+    subsidies = { weekend, unload, attendance };
+  }
+  let dayMarks: SnapshotDayMark[] | undefined;
+  const rawMarks = value.dayMarks;
+  if (rawMarks !== undefined) {
+    if (!Array.isArray(rawMarks)) return null;
+    dayMarks = [];
+    for (const mark of rawMarks) {
+      if (!isRecord(mark)) return null;
+      const date = str(mark.date);
+      if (date === null || typeof mark.fullAttendance !== "boolean") return null;
+      dayMarks.push({ date, fullAttendance: mark.fullAttendance });
+    }
+  }
+  return { legs: parsedLegs, fuel: parsedFuel, subsidies, dayMarks };
 }
 
 export type StatementStatusCounts = {
@@ -162,12 +216,16 @@ export type GeneratedStatementListRow = Omit<StatementListRow, "id" | "status"> 
 
 const STATEMENT_LIST_SELECT = Prisma.sql`
   SELECT s.id::text, s.driver_id::text, d.full_name, d.driver_type::text AS driver_type,
+         d.department_id::text AS department_id, dep.code AS department_code,
          to_char(s.period_start, 'YYYY-MM-DD') AS period_start,
          to_char(s.period_end, 'YYYY-MM-DD') AS period_end,
          s.status::text AS status, s.edited_after_verify,
          s.trip_days, s.leg_count,
          s.total_miles::text AS total_miles, s.total_fuel::text AS total_fuel,
          s.total_pay::text AS total_pay, s.total_fuel_subsidy::text AS total_fuel_subsidy,
+         s.total_weekend_subsidy::text AS total_weekend_subsidy,
+         s.total_unload_subsidy::text AS total_unload_subsidy,
+         s.total_attendance_subsidy::text AS total_attendance_subsidy,
          s.total_custom_fees::text AS total_custom_fees,
          s.op_counts, s.trucks, s.note,
          (SELECT COALESCE(sum((e->>'gallons')::numeric), 0)
@@ -181,18 +239,23 @@ const STATEMENT_LIST_SELECT = Prisma.sql`
          END)::text AS live_pay
   FROM pay.payroll_statements s
   JOIN ops.drivers d ON d.id = s.driver_id
+  LEFT JOIN ops.departments dep ON dep.id = d.department_id
 `;
 
 /** Detail shape: adds the jsonb payloads the detail sheet parses
  *  (verify_snapshot diff marks, custom-fee editing). */
 const STATEMENT_DETAIL_SELECT = Prisma.sql`
   SELECT s.id::text, s.driver_id::text, d.full_name, d.driver_type::text AS driver_type,
+         d.department_id::text AS department_id, dep.code AS department_code,
          to_char(s.period_start, 'YYYY-MM-DD') AS period_start,
          to_char(s.period_end, 'YYYY-MM-DD') AS period_end,
          s.status::text AS status, s.edited_after_verify,
          s.trip_days, s.leg_count,
          s.total_miles::text AS total_miles, s.total_fuel::text AS total_fuel,
          s.total_pay::text AS total_pay, s.total_fuel_subsidy::text AS total_fuel_subsidy,
+         s.total_weekend_subsidy::text AS total_weekend_subsidy,
+         s.total_unload_subsidy::text AS total_unload_subsidy,
+         s.total_attendance_subsidy::text AS total_attendance_subsidy,
          s.total_custom_fees::text AS total_custom_fees, s.custom_fees,
          s.op_counts, s.trucks, s.note,
          (SELECT COALESCE(sum((e->>'gallons')::numeric), 0)
@@ -205,24 +268,29 @@ const STATEMENT_DETAIL_SELECT = Prisma.sql`
          s.verify_snapshot, s.fuel_detail
   FROM pay.payroll_statements s
   JOIN ops.drivers d ON d.id = s.driver_id
+  LEFT JOIN ops.departments dep ON dep.id = d.department_id
 `;
 
 /**
  * Statement list: every period by default, one period when `period` is set.
  * Status tabs and the name search share the period/q scoping so the counts
  * always match what the tabs will show. `driverId` scopes to one driver
- * (driver-linked accounts only ever see their own sheets).
+ * (driver-linked accounts only ever see their own sheets);
+ * `departmentIds` scopes to the account's grants (NULL = global).
  */
 export async function listStatements(filter: {
   period: string | null;
   status: StatementStatus | "all";
   q: string;
   driverId?: string | null;
+  /** NULL = global (no clause); non-empty = only those departments */
+  departmentIds?: string[] | null;
 }) {
   const scope = [
     filter.period ? Prisma.sql` AND s.period_start = ${filter.period}::date` : Prisma.sql``,
     filter.q ? Prisma.sql` AND d.full_name ILIKE ${`%${filter.q}%`}` : Prisma.sql``,
-    filter.driverId ? Prisma.sql` AND s.driver_id = ${filter.driverId}::bigint` : Prisma.sql``
+    filter.driverId ? Prisma.sql` AND s.driver_id = ${filter.driverId}::bigint` : Prisma.sql``,
+    departmentScopeClause(filter.departmentIds ?? null, Prisma.sql`d.department_id`)
   ];
   // The 核对 tab covers both checked states (VERIFIED + DONE driver
   // confirmed) so confirmed sheets never fall out of the tab
@@ -236,7 +304,7 @@ export async function listStatements(filter: {
   const [rows, counts] = await Promise.all([
     prisma.$queryRaw<GeneratedStatementListRow[]>`
       ${STATEMENT_LIST_SELECT}
-      WHERE 1 = 1 ${scope[0]} ${scope[1]} ${scope[2]} ${statusClause}
+      WHERE 1 = 1 ${scope[0]} ${scope[1]} ${scope[2]} ${scope[3]} ${statusClause}
       ORDER BY s.period_start DESC, d.full_name
     `,
     prisma.$queryRaw<StatementStatusCounts[]>`
@@ -245,7 +313,7 @@ export async function listStatements(filter: {
              count(*) FILTER (WHERE s.status IN ('VERIFIED', 'DONE'))::int AS verified
       FROM pay.payroll_statements s
       JOIN ops.drivers d ON d.id = s.driver_id
-      WHERE 1 = 1 ${scope[0]} ${scope[1]} ${scope[2]}
+      WHERE 1 = 1 ${scope[0]} ${scope[1]} ${scope[2]} ${scope[3]}
     `
   ]);
   return { rows, counts: counts[0] ?? { total: 0, draft: 0, verified: 0 } };
@@ -268,17 +336,51 @@ export async function getStatementByDriverPeriod(driverId: string, periodStart: 
   return rows[0] ?? null;
 }
 
+/** Full-attendance day marks of one (driver, period), feeding the day ledger's
+ *  checkboxes (written with the sheet save, frozen with the DONE snapshot) */
+export async function statementDayMarks(
+  driverId: string,
+  periodStart: string
+): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ day_date: string }>>`
+    SELECT to_char(m.day_date, 'YYYY-MM-DD') AS day_date
+    FROM pay.statement_day_marks m
+    JOIN pay.payroll_statements s ON s.id = m.statement_id
+    WHERE s.driver_id = ${driverId}::bigint AND s.period_start = ${periodStart}::date
+      AND m.full_attendance
+    ORDER BY m.day_date
+  `;
+  return rows.map(r => r.day_date);
+}
+
 /** Per-period statement totals, feeding the period picker's wage column */
-export async function statementPeriodTotals(driverId?: string | null) {
-  const scope = driverId
-    ? Prisma.sql`WHERE driver_id = ${driverId}::bigint`
-    : Prisma.sql``;
+export async function statementPeriodTotals(
+  driverId?: string | null,
+  departmentIds?: string[] | null
+) {
+  // pay.payroll_statements has no department column - scope via the drivers
+  // join instead of departmentScopeClause's flat-column contract
+  const where =
+    driverId && departmentIds && departmentIds.length > 0
+      ? Prisma.sql`WHERE driver_id = ${driverId}::bigint
+           AND driver_id IN (SELECT id FROM ops.drivers WHERE department_id IN (${Prisma.join(
+             departmentIds.map(id => Prisma.sql`${id}::bigint`)
+           )}))`
+      : driverId
+        ? Prisma.sql`WHERE driver_id = ${driverId}::bigint`
+        : departmentIds && departmentIds.length > 0
+          ? Prisma.sql`WHERE driver_id IN (SELECT id FROM ops.drivers WHERE department_id IN (${Prisma.join(
+              departmentIds.map(id => Prisma.sql`${id}::bigint`)
+            )}))`
+          : Prisma.empty;
   const rows = await prisma.$queryRaw<{ start: string; legs: number; pay: string }[]>`
     SELECT to_char(period_start, 'YYYY-MM-DD') AS start,
            sum(leg_count)::int AS legs,
-           sum(total_pay + total_custom_fees)::text AS pay
+           sum(total_pay + total_fuel_subsidy + total_weekend_subsidy
+               + total_unload_subsidy + total_attendance_subsidy
+               + total_custom_fees)::text AS pay
     FROM pay.payroll_statements
-    ${scope}
+    ${where}
     GROUP BY period_start
   `;
   return Object.fromEntries(
@@ -296,24 +398,44 @@ export async function statementPeriodTotals(driverId?: string | null) {
  */
 export async function mergedPeriodStatements(
   period: Period,
-  driverId?: string | null
+  driverId?: string | null,
+  departmentIds?: string[] | null
 ): Promise<StatementListRow[]> {
+  // Roster-context arm below (ACTIVE drivers with no statement yet) scopes by
+  // the drivers table's own department column
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`);
   const [generated, actives] = await Promise.all([
-    listStatements({ period: period.start, status: "all", q: "", driverId }),
+    listStatements({ period: period.start, status: "all", q: "", driverId, departmentIds }),
     driverId
       ? prisma.$queryRaw<
-          Array<{ driver_id: string; full_name: string; driver_type: DriverType }>
+          Array<{
+            driver_id: string;
+            full_name: string;
+            driver_type: DriverType;
+            department_id: string | null;
+            department_code: string | null;
+          }>
         >`
-          SELECT id::text AS driver_id, full_name, driver_type::text AS driver_type
-          FROM ops.drivers
-          WHERE status = 'ACTIVE' AND id = ${driverId}::bigint
+          SELECT d.id::text AS driver_id, d.full_name, d.driver_type::text AS driver_type,
+                 d.department_id::text AS department_id, dep.code AS department_code
+          FROM ops.drivers d
+          LEFT JOIN ops.departments dep ON dep.id = d.department_id
+          WHERE d.status = 'ACTIVE' AND d.id = ${driverId}::bigint
         `
       : prisma.$queryRaw<
-          Array<{ driver_id: string; full_name: string; driver_type: DriverType }>
+          Array<{
+            driver_id: string;
+            full_name: string;
+            driver_type: DriverType;
+            department_id: string | null;
+            department_code: string | null;
+          }>
         >`
-          SELECT id::text AS driver_id, full_name, driver_type::text AS driver_type
-          FROM ops.drivers
-          WHERE status = 'ACTIVE'
+          SELECT d.id::text AS driver_id, d.full_name, d.driver_type::text AS driver_type,
+                 d.department_id::text AS department_id, dep.code AS department_code
+          FROM ops.drivers d
+          LEFT JOIN ops.departments dep ON dep.id = d.department_id
+          WHERE d.status = 'ACTIVE' ${deptClause}
         `
   ]);
   const byDriver = new Map(generated.rows.map(s => [s.driver_id, s]));
@@ -326,6 +448,8 @@ export async function mergedPeriodStatements(
       driver_id: d.driver_id,
       full_name: d.full_name,
       driver_type: d.driver_type,
+      department_id: d.department_id,
+      department_code: d.department_code,
       period_start: period.start,
       period_end: period.end,
       status: null,
@@ -336,6 +460,9 @@ export async function mergedPeriodStatements(
       total_fuel: "0",
       total_pay: "0",
       total_fuel_subsidy: "0",
+      total_weekend_subsidy: "0",
+      total_unload_subsidy: "0",
+      total_attendance_subsidy: "0",
       total_custom_fees: "0",
       op_counts: {},
       trucks: "",

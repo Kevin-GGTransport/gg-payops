@@ -5,9 +5,10 @@ import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
 import { DriverTypeCards } from "@/components/choice-cards";
 import { FormGrid, TextField, DateField, TextareaField, CheckboxField, SelectField, SubmitButton, FormError } from "@/components/form-fields";
+import { SubmitButton as PendingSubmitButton } from "@/components/submit-button";
 import { FlashToast } from "@/components/flash-toast";
 import { ToolbarSearch, ToolbarTabs } from "@/components/crud-toolbar";
-import { requirePermission, getUserPermissions } from "@/lib/permissions";
+import { requirePermission, getUserDepartmentIds, getUserPermissions } from "@/lib/permissions";
 import { firstValue, formField, parseCrudParams, type SearchParams } from "@/lib/search-params";
 import {
   DRIVER_TYPES,
@@ -17,14 +18,17 @@ import {
   type PricingMode
 } from "@/lib/labels";
 import { listDrivers, getDriverById, driverTypeCounts } from "@/lib/queries/drivers";
-import { saveDriver } from "./actions";
+import { listDepartmentOptions } from "@/lib/queries/departments";
+import { saveDriver, createDepartment } from "./actions";
 import { DriversTable } from "./drivers-table";
 
 export const metadata: Metadata = { title: "司机管理 · G&G PayOps" };
 
 const ERROR_MESSAGES: Record<string, string> = {
   missing_name: "请填写姓名。",
-  missing_type: "请选择人员类型：司机或车主。"
+  missing_type: "请选择人员类型：司机或车主。",
+  department_missing_code: "新增部门请填写代号。",
+  department_duplicate_code: "该部门代号已存在。"
 };
 
 export default async function DriversPage({
@@ -35,6 +39,18 @@ export default async function DriversPage({
   await requirePermission("driver.read");
   const canWrite = (await getUserPermissions()).has("driver.write");
   const sp = await searchParams;
+
+  // Department scope: NULL = global (admins) sees the dept tabs; grants narrow
+  // the roster to the account's departments
+  const scopeDeptIds = await getUserDepartmentIds();
+  const departments = await listDepartmentOptions();
+  const visibleDepartments =
+    scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
+  const deptParam = firstValue(sp.dept) ?? "";
+  const chosenDept =
+    deptParam && visibleDepartments.some(d => d.id === deptParam) ? deptParam : "";
+  const effectiveDeptIds =
+    scopeDeptIds === null ? (chosenDept ? [chosenDept] : null) : chosenDept ? [chosenDept] : scopeDeptIds;
 
   const typeParam = firstValue(sp.type);
   const typeFilter = typeParam === "driver" || typeParam === "owner" ? (typeParam as DriverType) : ("all" as const);
@@ -47,14 +63,15 @@ export default async function DriversPage({
   const filterQuery = new URLSearchParams();
   if (typeFilter !== "all") filterQuery.set("type", typeFilter);
   if (q) filterQuery.set("q", q);
+  if (chosenDept) filterQuery.set("dept", chosenDept);
   const returnTo = filterQuery.toString();
   const closeHref = `/dashboard/drivers${returnTo ? `?${returnTo}` : ""}`;
   const modalParams = new URLSearchParams(filterQuery);
   modalParams.set("new", "1");
 
   const [drivers, counts, editing] = await Promise.all([
-    listDrivers({ type: typeFilter, q }),
-    driverTypeCounts(),
+    listDrivers({ type: typeFilter, q, departmentIds: effectiveDeptIds }),
+    driverTypeCounts(effectiveDeptIds),
     editId ? getDriverById(editId) : Promise.resolve(null)
   ]);
 
@@ -62,6 +79,7 @@ export default async function DriversPage({
   // ?f_driver_type would otherwise flow into the form as a bogus type)
   const rawType = formField(sp, "driver_type", editing?.driver_type);
   const rawPricingMode = formField(sp, "pricing_mode", editing?.pricing_mode);
+  const rawDepartment = formField(sp, "department_id", editing?.department_id);
 
   const values = {
     name: formField(sp, "full_name", editing?.full_name),
@@ -73,6 +91,8 @@ export default async function DriversPage({
     pricingMode: PRICING_MODES.includes(rawPricingMode as PricingMode)
       ? (rawPricingMode as PricingMode)
       : "LEG",
+    departmentId:
+      rawDepartment === "" || departments.some(d => d.id === rawDepartment) ? rawDepartment : "",
     phone: formField(sp, "phone", editing?.phone),
     licenseNo: formField(sp, "license_no", editing?.license_no),
     licenseClass: formField(sp, "license_class", editing?.license_class),
@@ -94,9 +114,33 @@ export default async function DriversPage({
         description="登记司机与车主档案，作为行程录入和计薪的基础数据。"
         actions={
           canWrite ? (
-            <Link className="button button-quiet" href={`/dashboard/drivers?${modalParams.toString()}`}>
-              新增登记
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link className="button button-quiet" href={`/dashboard/drivers?${modalParams.toString()}`}>
+                新增登记
+              </Link>
+              {/* Minimal department create (rename/delete stays SQL-side, see
+                  prisma/seed-2026-11-departments.sql header) */}
+              <form action={createDepartment} className="flex items-center gap-1.5">
+                <input type="hidden" name="return_to" value={returnTo} />
+                <input
+                  name="code"
+                  required
+                  maxLength={16}
+                  placeholder="部门代号，如 SAV"
+                  aria-label="新增部门代号"
+                  className="h-9 w-32 rounded-md border border-line bg-card px-2.5 text-[13px]"
+                />
+                <input
+                  name="name"
+                  maxLength={60}
+                  placeholder="名称（可空）"
+                  aria-label="新增部门名称"
+                  className="h-9 w-36 rounded-md border border-line bg-card px-2.5 text-[13px]"
+                />
+                <input type="hidden" name="sort_order" value="0" />
+                <PendingSubmitButton className="button button-quiet" pendingLabel="创建中…">新增部门</PendingSubmitButton>
+              </form>
+            </div>
           ) : undefined
         }
       />
@@ -112,12 +156,28 @@ export default async function DriversPage({
             baseParams={filterQuery}
             ariaLabel="按人员类型筛选"
           />
+          {visibleDepartments.length > 1 && (
+            <ToolbarTabs
+              tabs={[
+                { key: "all", label: "全部部门" },
+                ...visibleDepartments.map(d => ({ key: d.id, label: d.code }))
+              ]}
+              basePath="/dashboard/drivers"
+              paramKey="dept"
+              activeKey={chosenDept || "all"}
+              baseParams={filterQuery}
+              ariaLabel="按部门筛选"
+            />
+          )}
           <ToolbarSearch
             basePath="/dashboard/drivers"
             query={q}
             placeholder="搜索姓名、电话或驾照号"
             ariaLabel="搜索司机"
-            hiddenFields={typeFilter !== "all" ? { type: typeFilter.toLowerCase() } : undefined}
+            hiddenFields={{
+              ...(typeFilter !== "all" ? { type: typeFilter.toLowerCase() } : {}),
+              ...(chosenDept ? { dept: chosenDept } : {})
+            }}
           />
         </div>
 
@@ -126,6 +186,7 @@ export default async function DriversPage({
             drivers={drivers}
             returnTo={returnTo}
             canWrite={canWrite}
+            showDepartment={scopeDeptIds === null || visibleDepartments.length > 1}
             empty={
               q || typeFilter !== "all"
                 ? "没有符合条件的记录。换个筛选条件，或直接新增一位司机 / 车主。"
@@ -164,6 +225,16 @@ export default async function DriversPage({
               defaultValue={values.pricingMode ?? "LEG"}
               options={Object.entries(PRICING_MODE_LABELS).map(([value, label]) => ({ value, label }))}
               hint="录入行程时计价下拉自动跟随，可临时手改"
+            />
+            <SelectField
+              label="所属部门"
+              name="department_id"
+              defaultValue={values.departmentId}
+              options={[
+                { value: "", label: "未分配" },
+                ...departments.map(d => ({ value: d.id, label: `${d.code}${d.name !== d.code ? ` · ${d.name}` : ""}` }))
+              ]}
+              hint="行程、工资单与统计按司机部门归属；未分配司机仅全局账号可见"
             />
             <TextareaField label="备注" name="notes" placeholder="结算方式、车辆信息等" defaultValue={values.notes} />
           </FormGrid>

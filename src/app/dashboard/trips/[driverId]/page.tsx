@@ -10,21 +10,26 @@ import { SubmitButton } from "@/components/submit-button";
 import { StatusActionButton } from "@/components/status-action-button";
 import { DriverTypeBadge, StatementStatusBadge } from "@/components/badges";
 import { PeriodPicker } from "@/components/period-picker";
-import { requirePermission, getLinkedDriverId, getUserPermissions } from "@/lib/permissions";
+import { requirePermission, getLinkedDriverId, getUserDepartmentIds, getUserPermissions } from "@/lib/permissions";
 import { firstValue, type SearchParams } from "@/lib/search-params";
 import { fuel as fmtFuel, miles as fmtMiles, money, shortPeriod, todayIso } from "@/lib/format";
 import { defaultPeriod, periodLabel, periodOf, shiftPeriod } from "@/lib/period";
 import { getDriverById } from "@/lib/queries/drivers";
 import { activeOperationOptions } from "@/lib/queries/operations";
 import { activeLocationOptions } from "@/lib/queries/locations";
-import { currentWageRule } from "@/lib/queries/wage-rules";
+import { loadWageRules } from "@/lib/queries/wage-rules";
+import { resolveWageRule } from "@/lib/wage";
 import {
   driverPeriodTrips,
   periodPayTotals,
   unsettledTripsForDriver,
   type DriverPeriodTripRow
 } from "@/lib/queries/trips";
-import { getStatementByDriverPeriod, parseVerifySnapshot } from "@/lib/queries/statements";
+import {
+  getStatementByDriverPeriod,
+  parseVerifySnapshot,
+  statementDayMarks
+} from "@/lib/queries/statements";
 import { activeStateOptions, parseFuelDetail } from "@/lib/queries/fuel";
 import { feesTotal, parseCustomFees } from "@/lib/queries/fees";
 import { FuelEditor, type FuelEditRow } from "./fuel-editor";
@@ -56,6 +61,7 @@ const FEE_ERRORS: Record<string, string> = {
 const LEG_ERRORS: Record<string, string> = {
   leg_locked: "该行程属司机已确认的工资单（只读），请先「退回编辑」后再修改。",
   fuel_locked: "加油明细属已确认的工资单（只读），请先「退回编辑」后再修改。",
+  marks_locked: "出勤标记属已确认的工资单（只读），请先「退回编辑」后再修改。",
   claim_frozen: "本周期工资单已冻结，无法计入未结行程。",
   claim_none: "所选行程已不是未结状态，请刷新后重试。"
 };
@@ -118,9 +124,10 @@ export default async function DriverPeriodPage({
 
   // Driver record, scope and permissions are independent - fetch together
   // (they used to serialize three awaits before the page's data load)
-  const [driver, scopedDriverId, permissions] = await Promise.all([
+  const [driver, scopedDriverId, scopeDeptIds, permissions] = await Promise.all([
     getDriverById(driverId),
     getLinkedDriverId(),
+    getUserDepartmentIds(),
     getUserPermissions()
   ]);
   if (!driver) notFound();
@@ -128,6 +135,12 @@ export default async function DriverPeriodPage({
   // Driver-linked accounts bounce off other drivers' sheets (gently, back to
   // their own payroll list); they read a static sheet and may only confirm
   if (scopedDriverId !== null && scopedDriverId !== driverId) {
+    redirect("/dashboard/payroll");
+  }
+  // Department-scoped accounts likewise bounce off out-of-scope sheets
+  // (unassigned drivers are global-only)
+  if (scopeDeptIds !== null &&
+      (driver.department_id === null || !scopeDeptIds.includes(driver.department_id))) {
     redirect("/dashboard/payroll");
   }
   const canWrite = permissions.has("trip.write");
@@ -144,22 +157,26 @@ export default async function DriverPeriodPage({
   const prev = shiftPeriod(period, -1);
   const next = shiftPeriod(period, 1);
 
-  const [legs, periodTotals, statement, stateOptions, locations, wageRule, operationOptions, driverOptions, truckOptions, unsettled] =
+  const [legs, periodTotals, statement, stateOptions, locations, wageRules, operationOptions, driverOptions, truckOptions, unsettled, attendanceMarkDates] =
     await Promise.all([
       driverPeriodTrips(period, driver.id),
-      periodPayTotals(),
+      periodPayTotals(scopeDeptIds),
       getStatementByDriverPeriod(driver.id, period.start),
       // Fuel-editor state dictionary
       activeStateOptions(),
       // Edit-dialog dictionaries (in-page client dialog, always mounted)
       activeLocationOptions(),
-      currentWageRule(),
+      loadWageRules(),
       activeOperationOptions(),
-      // Copy-dialog pickers (copy this draft statement onto another driver)
-      activeDriverOptions(),
-      activeTruckOptions(),
+      // Copy-dialog pickers (copy this draft statement onto another driver;
+      // scoped to the account's departments like every picker)
+      activeDriverOptions(scopeDeptIds),
+      activeTruckOptions(scopeDeptIds),
       // Claim panel feed (unsettled legs of older frozen periods)
-      !readOnly ? unsettledTripsForDriver(driver.id) : Promise.resolve([])
+      !readOnly ? unsettledTripsForDriver(driver.id) : Promise.resolve([]),
+      // Attendance day marks of this (driver, period) — the 全勤 checkboxes'
+      // server truth (written with the sheet save, frozen with DONE)
+      statementDayMarks(driver.id, period.start)
     ]);
   // Fuel-by-state (frozen once verified) and custom fees (stay editable after
   // verify, no red marks) parse straight off the statement row - the detail
@@ -191,6 +208,24 @@ export default async function DriverPeriodPage({
     }),
     { gallons: 0, miles: 0, amount: 0 }
   );
+  // Version-config subsidies (weekend/unload/attendance): live columns on a
+  // DRAFT/VERIFIED sheet, frozen on DONE - same lifecycle as the pay total
+  const otherSubsidy = statement
+    ? Number(statement.total_weekend_subsidy) +
+      Number(statement.total_unload_subsidy) +
+      Number(statement.total_attendance_subsidy)
+    : 0;
+  // The attendance checkbox band only renders when the version pays one
+  const attendanceEnabled =
+    (resolveWageRule(wageRules, driver.department_id, null, null)?.attendance_subsidy ?? 0) > 0;
+  // Read-only sheet's subsidy lines: non-zero statement columns only
+  const otherSubsidyLines = statement
+    ? [
+        { label: "周末加班补助", amount: Number(statement.total_weekend_subsidy) },
+        { label: "卸货补贴", amount: Number(statement.total_unload_subsidy) },
+        { label: "出勤 / 日里程补助", amount: Number(statement.total_attendance_subsidy) }
+      ].filter(line => line.amount > 0)
+    : [];
 
   // Fuel editor feed: a failed save's URL refill wins over the stored rows
   const fuelRefillCount = Number.parseInt(firstValue(sp.f_fuel_row_count) ?? "", 10);
@@ -517,10 +552,14 @@ export default async function DriverPeriodPage({
           </div>
           <div className="gauge-cell gauge-hot">
             <span className="gauge-label">本期应付</span>
-            <strong className="gauge-value">{money(totals.pay + totals.subsidy + feeTotal)}</strong>
+            <strong className="gauge-value">
+              {money(totals.pay + totals.subsidy + otherSubsidy + feeTotal)}
+            </strong>
             <span className="gauge-sub">
-              {totals.subsidy > 0 || feeTotal > 0
-                ? `工资 ${money(totals.pay)}${totals.subsidy > 0 ? ` + 补助 ${money(totals.subsidy)}` : ""}${
+              {totals.subsidy > 0 || otherSubsidy > 0 || feeTotal > 0
+                ? `工资 ${money(totals.pay)}${
+                    totals.subsidy > 0 ? ` + 燃油补助 ${money(totals.subsidy)}` : ""
+                  }${otherSubsidy > 0 ? ` + 其他补助 ${money(otherSubsidy)}` : ""}${
                     feeTotal > 0 ? ` + 费用 ${money(feeTotal)}` : ""
                   }`
                 : "来自行程本趟工资"}
@@ -609,6 +648,7 @@ export default async function DriverPeriodPage({
           fuelDetail={fuelDetail}
           feeDetail={feeDetail}
           feeTotal={feeTotal}
+          otherSubsidyLines={otherSubsidyLines}
         />
       ) : (
         /* One form wraps the three editable sections: legs, fuel, fees share a
@@ -637,12 +677,16 @@ export default async function DriverPeriodPage({
                 days={days}
                 deferred={deferredLegs}
                 deferredLocked={archived}
+                attendanceEnabled={attendanceEnabled}
+                attendanceMarks={attendanceMarkDates}
+                attendanceEditable={!readOnly}
                 returnTo={returnTo}
-                edit={{ locations, operations: operationOptions, wageRule }}
+                edit={{ locations, operations: operationOptions, wageRules }}
                 newLegCtx={{
                   driverId: driver.id,
                   driverType: driver.driver_type,
                   priceAsDriver: driver.price_as_driver,
+                  driverDeptId: driver.department_id,
                   // Fresh rows open on today when it falls inside the viewed
                   // period, else the period's Saturday
                   defaultDate:

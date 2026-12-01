@@ -4,14 +4,14 @@ import { PageHeader } from "@/components/page-header";
 import { FlashToast } from "@/components/flash-toast";
 import { FormError } from "@/components/form-fields";
 import { requireUser } from "@/lib/auth";
-import { firstPermittedHref, getUserPermissions } from "@/lib/permissions";
+import { firstPermittedHref, getUserDepartmentIds, getUserPermissions } from "@/lib/permissions";
 import { defaultPeriod, periodOf } from "@/lib/period";
 import { firstValue, type SearchParams } from "@/lib/search-params";
 import { activeDriverOptions } from "@/lib/queries/drivers";
 import { activeLocationOptions } from "@/lib/queries/locations";
 import { activeOperationOptions } from "@/lib/queries/operations";
 import { activeTruckOptions } from "@/lib/queries/trucks";
-import { currentWageRule } from "@/lib/queries/wage-rules";
+import { loadWageRules } from "@/lib/queries/wage-rules";
 import { activeStateOptions, fuelDetailByDriver } from "@/lib/queries/fuel";
 import { customFeesByDriver } from "@/lib/queries/fees";
 import {
@@ -86,6 +86,8 @@ export default async function EntryPage({
                   from: firstValue(sp[`f_g_${g}_row_${i}_from_location`]) ?? "",
                   to: firstValue(sp[`f_g_${g}_row_${i}_to_location`]) ?? "",
                   load_no: firstValue(sp[`f_g_${g}_row_${i}_load_no`]) ?? "",
+                  stop_count: firstValue(sp[`f_g_${g}_row_${i}_stop_count`]) ?? "",
+                  helped_unload: firstValue(sp[`f_g_${g}_row_${i}_helped_unload`]) ?? "",
                   miles: firstValue(sp[`f_g_${g}_row_${i}_miles`]) ?? "",
                   pay_amount: firstValue(sp[`f_g_${g}_row_${i}_pay_amount`]) ?? "",
                   notes: firstValue(sp[`f_g_${g}_row_${i}_notes`]) ?? ""
@@ -131,16 +133,19 @@ export default async function EntryPage({
         })
       : undefined;
 
-  const [drivers, trucks, locations, operations, wageRule, states, fuelSaved, feesSaved] =
+  // Department scope narrows the driver/truck pickers: a scoped finance
+  // account enters trips only for its granted departments' people and trucks
+  const scopeDeptIds = await getUserDepartmentIds();
+  const [drivers, trucks, locations, operations, wageRules, states, fuelSaved, feesSaved] =
     await Promise.all([
-      activeDriverOptions(),
-      activeTruckOptions(),
+      activeDriverOptions(scopeDeptIds),
+      activeTruckOptions(scopeDeptIds),
       activeLocationOptions(),
       activeOperationOptions(),
-      currentWageRule(),
+      loadWageRules(),
       activeStateOptions(),
-      fuelDetailByDriver(initialPeriodStart),
-      customFeesByDriver(initialPeriodStart)
+      fuelDetailByDriver(initialPeriodStart, scopeDeptIds),
+      customFeesByDriver(initialPeriodStart, scopeDeptIds)
     ]);
   // Saved fuel rows become the fuel section's string-valued defaults
   const fuelByDriver: Record<string, FuelRowDefault[]> = Object.fromEntries(
@@ -208,7 +213,7 @@ export default async function EntryPage({
         trucks={trucks}
         locations={locations}
         operations={operations}
-        wageRule={wageRule}
+        wageRules={wageRules}
         states={states}
         fuelByDriver={fuelByDriver}
         feesByDriver={feesByDriver}

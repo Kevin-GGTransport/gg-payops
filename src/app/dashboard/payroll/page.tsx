@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
 import { PeriodPicker } from "@/components/period-picker";
 import { CleanForm } from "@/components/clean-form";
-import { requirePermission, getLinkedDriverId, getUserPermissions } from "@/lib/permissions";
+import { requirePermission, getLinkedDriverId, getUserPermissions, getUserDepartmentIds } from "@/lib/permissions";
 import { todayIso } from "@/lib/format";
 import { miles as fmtMiles, money } from "@/lib/format";
 import { firstValue, type SearchParams } from "@/lib/search-params";
@@ -17,6 +17,8 @@ import {
 } from "@/lib/queries/statements";
 import { activeDriverOptions } from "@/lib/queries/drivers";
 import { activeTruckOptions } from "@/lib/queries/trucks";
+import { listDepartmentOptions } from "@/lib/queries/departments";
+import { FilterSelect } from "@/components/filter-select";
 import { StatementsTable } from "./statements-table";
 import { StatementCards } from "./statement-cards";
 
@@ -51,6 +53,31 @@ export default async function PayrollPage({
   const canVerify = permissions.has("payroll.write");
   const canConfirm = permissions.has("payroll.confirm");
 
+  // Department scope: NULL = global (admins); grants narrow every query below.
+  // Driver-linked accounts skip the department filter - their single-driver
+  // scope is already strictly narrower and must stay complete
+  const scopeDeptIds = await getUserDepartmentIds();
+  const departments = await listDepartmentOptions();
+  const visibleDepartments =
+    scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
+  const deptParam = firstValue(sp.dept) ?? "";
+  const chosenDept =
+    deptParam && visibleDepartments.some(d => d.id === deptParam) ? deptParam : "";
+  const effectiveDeptIds = scopedDriverId
+    ? null
+    : scopeDeptIds === null
+      ? chosenDept
+        ? [chosenDept]
+        : null
+      : chosenDept
+        ? [chosenDept]
+        : scopeDeptIds;
+  const showDepartment = !scoped && (scopeDeptIds === null || visibleDepartments.length > 1);
+  const deptOptions = [
+    { value: "", label: "全部部门" },
+    ...visibleDepartments.map(d => ({ value: d.id, label: d.code }))
+  ];
+
   // Two tabs: the period rollup is the default landing view; the archive
   // (statements across all periods) is the second tab
   const view = firstValue(sp.view) === "all" ? "all" : "period";
@@ -62,6 +89,7 @@ export default async function PayrollPage({
   const baseParams = new URLSearchParams();
   if (view === "all") baseParams.set("view", "all");
   if (q) baseParams.set("q", q);
+  if (chosenDept) baseParams.set("dept", chosenDept);
 
   // Landing period = the week that just closed (same default as entry)
   const defaultWeek = defaultPeriod();
@@ -80,14 +108,22 @@ export default async function PayrollPage({
       ? listStatements({ period: null, status: "all", q: "", driverId: scopedDriverId })
       : Promise.resolve(null);
   const [merged, archive, pickerTotals, drivers, trucks, cards] = await Promise.all([
-    shownPeriod ? mergedPeriodStatements(shownPeriod, scopedDriverId) : Promise.resolve(null),
-    view === "all"
-      ? listStatements({ period: null, status: statusFromTab(firstValue(sp.status)), q, driverId: scopedDriverId })
+    shownPeriod
+      ? mergedPeriodStatements(shownPeriod, scopedDriverId, effectiveDeptIds)
       : Promise.resolve(null),
-    statementPeriodTotals(scopedDriverId),
+    view === "all"
+      ? listStatements({
+          period: null,
+          status: statusFromTab(firstValue(sp.status)),
+          q,
+          driverId: scopedDriverId,
+          departmentIds: effectiveDeptIds
+        })
+      : Promise.resolve(null),
+    statementPeriodTotals(scopedDriverId, effectiveDeptIds),
     // Copy-dialog pickers, shared by both table views
-    activeDriverOptions(),
-    activeTruckOptions(),
+    activeDriverOptions(effectiveDeptIds),
+    activeTruckOptions(effectiveDeptIds),
     cardArchive
   ]);
   // view=all already holds the full archive; the cards reuse it
@@ -114,9 +150,14 @@ export default async function PayrollPage({
       miles: acc.miles + Number(r.total_miles),
       pay: acc.pay + Number(r.total_pay),
       subsidy: acc.subsidy + Number(r.total_fuel_subsidy),
+      otherSubsidy:
+        acc.otherSubsidy +
+        Number(r.total_weekend_subsidy) +
+        Number(r.total_unload_subsidy) +
+        Number(r.total_attendance_subsidy),
       fees: acc.fees + Number(r.total_custom_fees)
     }),
-    { drivers: 0, legs: 0, miles: 0, pay: 0, subsidy: 0, fees: 0 }
+    { drivers: 0, legs: 0, miles: 0, pay: 0, subsidy: 0, otherSubsidy: 0, fees: 0 }
   );
 
   return (
@@ -132,11 +173,11 @@ export default async function PayrollPage({
           <div className="flex items-center gap-2">
             {view === "period" && shownPeriod && (
               <>
-                <Link className="button button-dark" href={`/dashboard/payroll/export?period=${shownPeriod.start}`}>
+                <Link className="button button-dark" href={`/dashboard/payroll/export?period=${shownPeriod.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>
                   导出工资表
                 </Link>
                 {!scoped && (
-                  <Link className="button button-quiet" href={`/dashboard/fuel-export?period=${shownPeriod.start}`}>
+                  <Link className="button button-quiet" href={`/dashboard/fuel-export?period=${shownPeriod.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>
                     导出加油
                   </Link>
                 )}
@@ -165,13 +206,13 @@ export default async function PayrollPage({
       <div className="mb-3">
         <nav className="tabs" aria-label="视图切换">
           <Link
-            href={`/dashboard/payroll${period ? `?period=${period}` : ""}`}
+            href={`/dashboard/payroll${period ? `?period=${period}` : ""}${chosenDept ? `${period ? "&" : "?"}dept=${chosenDept}` : ""}`}
             {...(view === "period" ? { "aria-current": "page" as const } : {})}
           >
             按周期
           </Link>
           <Link
-            href={`/dashboard/payroll?view=all`}
+            href={`/dashboard/payroll?view=all${chosenDept ? `&dept=${chosenDept}` : ""}`}
             {...(view === "all" ? { "aria-current": "page" as const } : {})}
           >
             全部周期
@@ -184,21 +225,34 @@ export default async function PayrollPage({
         <section aria-label="周期汇总">
           <div className="trip-filter">
             <div className="flex items-center gap-2">
-              <Link href={`/dashboard/payroll?period=${shiftPeriod(shownPeriod, -1).start}`} aria-label="上一周期" className={arrowClass}>‹</Link>
+              <Link href={`/dashboard/payroll?period=${shiftPeriod(shownPeriod, -1).start}${chosenDept ? `&dept=${chosenDept}` : ""}`} aria-label="上一周期" className={arrowClass}>‹</Link>
               <PeriodPicker
                 selectedStart={shownPeriod.start}
                 selectedLabel={periodLabel(shownPeriod)}
                 todayIso={todayIso()}
                 totals={pickerTotals}
-                hrefBase="/dashboard/payroll"
+                hrefBase={`/dashboard/payroll${chosenDept ? `?dept=${chosenDept}` : ""}`}
               />
-              <Link href={`/dashboard/payroll?period=${shiftPeriod(shownPeriod, 1).start}`} aria-label="下一周期" className={arrowClass}>›</Link>
+              <Link href={`/dashboard/payroll?period=${shiftPeriod(shownPeriod, 1).start}${chosenDept ? `&dept=${chosenDept}` : ""}`} aria-label="下一周期" className={arrowClass}>›</Link>
+              {showDepartment && visibleDepartments.length > 1 && (
+                <CleanForm className="contents" action="/dashboard/payroll">
+                  {/* Switching department keeps the shown period (view defaults to period) */}
+                  <input type="hidden" name="period" value={shownPeriod.start} />
+                  <FilterSelect
+                    name="dept"
+                    options={deptOptions}
+                    selected={chosenDept ? [chosenDept] : []}
+                    placeholder="全部部门"
+                    aria-label="按部门筛选"
+                  />
+                </CleanForm>
+              )}
             </div>
             <div className="filter-actions">
               {shownPeriod.start !== defaultWeek.start && (
-                <Link href={`/dashboard/payroll?period=${defaultWeek.start}`}>回到上周</Link>
+                <Link href={`/dashboard/payroll?period=${defaultWeek.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>回到上周</Link>
               )}
-              <Link href="/dashboard/payroll?view=all">全部周期档案</Link>
+              <Link href={`/dashboard/payroll?view=all${chosenDept ? `&dept=${chosenDept}` : ""}`}>全部周期档案</Link>
             </div>
           </div>
 
@@ -226,12 +280,14 @@ export default async function PayrollPage({
               </div>
               <div className="gauge-cell gauge-hot">
                 <span className="gauge-label">本期应付</span>
-                <strong className="gauge-value">{money((totals.pay + totals.subsidy + totals.fees).toString())}</strong>
+                <strong className="gauge-value">
+                  {money((totals.pay + totals.subsidy + totals.otherSubsidy + totals.fees).toString())}
+                </strong>
                 <span className="gauge-sub">
-                  {totals.subsidy > 0 || totals.fees > 0
-                    ? `工资 ${money(totals.pay.toString())}${totals.subsidy > 0 ? ` + 补助 ${money(totals.subsidy.toString())}` : ""}${
-                        totals.fees > 0 ? ` + 费用 ${money(totals.fees.toString())}` : ""
-                      }`
+                  {totals.subsidy > 0 || totals.otherSubsidy > 0 || totals.fees > 0
+                    ? `工资 ${money(totals.pay.toString())}${totals.subsidy > 0 ? ` + 燃油补助 ${money(totals.subsidy.toString())}` : ""}${
+                        totals.otherSubsidy > 0 ? ` + 其他补助 ${money(totals.otherSubsidy.toString())}` : ""
+                      }${totals.fees > 0 ? ` + 费用 ${money(totals.fees.toString())}` : ""}`
                     : "与导出一致"}
                 </span>
               </div>
@@ -246,6 +302,7 @@ export default async function PayrollPage({
               canVerify={canVerify}
               canConfirm={canConfirm}
               canCopy={canVerify && !scoped}
+              showDepartment={showDepartment}
               empty="本周期还没有司机有行程；先去录入行程。"
             />
           </LedgerPanel>
@@ -275,6 +332,15 @@ export default async function PayrollPage({
               {/* This form only exists in the archive view; keep view=all on submit */}
               <input type="hidden" name="view" value="all" />
               <input type="search" name="q" defaultValue={q} placeholder="搜索司机姓名" aria-label="搜索工资单" />
+              {showDepartment && visibleDepartments.length > 1 && (
+                <FilterSelect
+                  name="dept"
+                  options={deptOptions}
+                  selected={chosenDept ? [chosenDept] : []}
+                  placeholder="全部部门"
+                  aria-label="按部门筛选"
+                />
+              )}
               <button type="submit">搜索</button>
             </CleanForm>
           </div>
@@ -287,6 +353,7 @@ export default async function PayrollPage({
               canVerify={canVerify}
               canConfirm={canConfirm}
               canCopy={canVerify && !scoped}
+              showDepartment={showDepartment}
               empty={
                 q || statusFilter !== "all"
                   ? "没有符合条件的工资单。换个筛选条件看看。"

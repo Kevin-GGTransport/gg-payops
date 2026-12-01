@@ -18,12 +18,15 @@ export function DriversTable({
   drivers,
   returnTo,
   canWrite,
+  /** Render the 部门 column (admin / multi-department accounts) */
+  showDepartment = false,
   empty
 }: {
   drivers: DriverRow[];
   returnTo: string;
   /** Convenience only - the actions re-check permissions server-side */
   canWrite: boolean;
+  showDepartment?: boolean;
   empty: string;
 }) {
   // Stable identity across client re-renders: a fresh array per render churns
@@ -42,6 +45,18 @@ export function DriversTable({
       size: 88,
       cell: ({ row }) => <DriverTypeBadge type={row.original.driver_type} />
     },
+    ...(showDepartment
+      ? [
+          {
+            id: "department",
+            header: "部门",
+            size: 64,
+            meta: { cellClass: "mono" },
+            cell: ({ row }: { row: { original: DriverRow } }) =>
+              row.original.department_code ?? "—"
+          } satisfies ColumnDef<DriverRow, unknown>
+        ]
+      : []),
     {
       id: "pricing",
       header: "计价",
@@ -140,7 +155,7 @@ export function DriversTable({
         );
       }
     }
-  ], [returnTo, canWrite]);
+  ], [returnTo, canWrite, showDepartment]);
 
   const table = useRosterTable({
     data: drivers,

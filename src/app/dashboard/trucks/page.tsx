@@ -12,11 +12,12 @@ import {
   TextareaField,
   DateField,
   NumberField,
+  SelectField,
   SubmitButton,
   FormError
 } from "@/components/form-fields";
 import { ToolbarSearch, ToolbarTabs } from "@/components/crud-toolbar";
-import { requirePermission, getUserPermissions } from "@/lib/permissions";
+import { requirePermission, getUserDepartmentIds, getUserPermissions } from "@/lib/permissions";
 import { firstValue, formField, parseCrudParams, type SearchParams } from "@/lib/search-params";
 import { todayIso, odometerMi } from "@/lib/format";
 import {
@@ -27,6 +28,7 @@ import {
   truckOdometerHistory,
   activeOwnerOptions
 } from "@/lib/queries/trucks";
+import { listDepartmentOptions } from "@/lib/queries/departments";
 import { saveTruck, addOdometerReading, deleteOdometerReading } from "./actions";
 import { OwnershipPicker } from "./ownership-picker";
 import { TrucksTable } from "./trucks-table";
@@ -50,6 +52,18 @@ export default async function TrucksPage({
   const canWrite = (await getUserPermissions()).has("truck.write");
   const sp = await searchParams;
 
+  // Department scope: NULL = global (admins) sees the dept tabs; grants narrow
+  // the fleet to the account's departments
+  const scopeDeptIds = await getUserDepartmentIds();
+  const departments = await listDepartmentOptions();
+  const visibleDepartments =
+    scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
+  const deptParam = firstValue(sp.dept) ?? "";
+  const chosenDept =
+    deptParam && visibleDepartments.some(d => d.id === deptParam) ? deptParam : "";
+  const effectiveDeptIds =
+    scopeDeptIds === null ? (chosenDept ? [chosenDept] : null) : chosenDept ? [chosenDept] : scopeDeptIds;
+
   const ownParam = firstValue(sp.own);
   const ownFilter =
     ownParam === "company" || ownParam === "owner" ? ownParam : ("all" as const);
@@ -65,14 +79,15 @@ export default async function TrucksPage({
   const filterQuery = new URLSearchParams();
   if (ownFilter !== "all") filterQuery.set("own", ownFilter);
   if (q) filterQuery.set("q", q);
+  if (chosenDept) filterQuery.set("dept", chosenDept);
   const returnTo = filterQuery.toString();
   const closeHref = `/dashboard/trucks${returnTo ? `?${returnTo}` : ""}`;
   const modalParams = new URLSearchParams(filterQuery);
   modalParams.set("new", "1");
 
   const [trucks, counts, owners, editing, odoTruck] = await Promise.all([
-    listTrucks({ own: ownFilter, q }),
-    truckOwnershipCounts(),
+    listTrucks({ own: ownFilter, q, departmentIds: effectiveDeptIds }),
+    truckOwnershipCounts(effectiveDeptIds),
     activeOwnerOptions(),
     editId ? getTruckById(editId) : Promise.resolve(null),
     odoId ? getTruckById(odoId) : Promise.resolve(null)
@@ -82,11 +97,16 @@ export default async function TrucksPage({
     odoTruck ? truckOdometerHistory(odoTruck.id) : Promise.resolve([])
   ]);
 
+  const rawDepartment = formField(sp, "department_id", editing?.department_id);
+  const rawVehicleClass = formField(sp, "vehicle_class", editing?.vehicle_class ?? "STANDARD");
   const values = {
     code: formField(sp, "truck_code", editing?.truck_code),
     plateNo: formField(sp, "plate_no", editing?.plate_no),
     truckType: formField(sp, "truck_type", editing?.truck_type),
     capacityNote: formField(sp, "capacity_note", editing?.capacity_note),
+    departmentId:
+      rawDepartment === "" || departments.some(d => d.id === rawDepartment) ? rawDepartment : "",
+    vehicleClass: rawVehicleClass === "SMALL" ? "SMALL" : "STANDARD",
     notes: formField(sp, "notes", editing?.notes),
     kind: formField(sp, "ownership_kind", editing?.owner_id ? "owner" : "company"),
     ownerId: formField(sp, "owner_driver_id", editing?.owner_id ?? "")
@@ -128,12 +148,28 @@ export default async function TrucksPage({
             baseParams={filterQuery}
             ariaLabel="按归属筛选"
           />
+          {visibleDepartments.length > 1 && (
+            <ToolbarTabs
+              tabs={[
+                { key: "all", label: "全部部门" },
+                ...visibleDepartments.map(d => ({ key: d.id, label: d.code }))
+              ]}
+              basePath="/dashboard/trucks"
+              paramKey="dept"
+              activeKey={chosenDept || "all"}
+              baseParams={filterQuery}
+              ariaLabel="按部门筛选"
+            />
+          )}
           <ToolbarSearch
             basePath="/dashboard/trucks"
             query={q}
             placeholder="搜索车号、车牌、车型或车主"
             ariaLabel="搜索车辆"
-            hiddenFields={ownFilter !== "all" ? { own: ownFilter } : undefined}
+            hiddenFields={{
+              ...(ownFilter !== "all" ? { own: ownFilter } : {}),
+              ...(chosenDept ? { dept: chosenDept } : {})
+            }}
           />
         </div>
 
@@ -142,6 +178,7 @@ export default async function TrucksPage({
             trucks={trucks}
             returnTo={returnTo}
             canWrite={canWrite}
+            showDepartment={scopeDeptIds === null || visibleDepartments.length > 1}
             empty={
               q || ownFilter !== "all"
                 ? "没有符合条件的记录。换个筛选条件，或直接新增一辆车。"
@@ -170,6 +207,26 @@ export default async function TrucksPage({
             <TextField label="车牌号" name="plate_no" placeholder="如 8ABC123" defaultValue={values.plateNo} maxLength={32} />
             <TextField label="车型" name="truck_type" placeholder="如 Day Cab" defaultValue={values.truckType} maxLength={64} />
             <TextField label="载重说明" name="capacity_note" placeholder="如 40ft 柜" defaultValue={values.capacityNote} maxLength={120} />
+            <SelectField
+              label="车辆级别"
+              name="vehicle_class"
+              defaultValue={values.vehicleClass}
+              options={[
+                { value: "STANDARD", label: "大车（按里程档）" },
+                { value: "SMALL", label: "小车（按里程+停靠点）" }
+              ]}
+              hint="小车按本部门 SMALL 规则计价（$0.4/迈 + 停靠点价），录入表会出现停靠点格"
+            />
+            <SelectField
+              label="所属部门"
+              name="department_id"
+              defaultValue={values.departmentId}
+              options={[
+                { value: "", label: "未分配" },
+                ...departments.map(d => ({ value: d.id, label: `${d.code}${d.name !== d.code ? ` · ${d.name}` : ""}` }))
+              ]}
+              hint="车辆按部门收窄：录入行程的车号下拉与车辆台账按部门过滤"
+            />
             <TextareaField label="备注" name="notes" placeholder="购置、保险等信息" defaultValue={values.notes} className="col-span-2 max-md:col-span-1" />
           </FormGrid>
           <SubmitButton>{editing ? "保存修改" : "登记入册"}</SubmitButton>

@@ -2,13 +2,21 @@ import type { DriverType, OperationType } from "@/lib/labels";
 
 /**
  * One trip endpoint for pricing: the picked dictionary location with its
- * class tag. Free-text ends resolve to null - they match no rule and fall to
- * the mileage tiers.
+ * class tag and department. Free-text ends resolve to null - they match no
+ * rule, carry no department and fall to the mileage tiers.
  */
-export type WageEndpoint = { id: string; class_tag: string | null } | null;
+export type WageEndpoint = {
+  id: string;
+  class_tag: string | null;
+  /** The location's department: pins cross-department leg pricing */
+  department_id: string | null;
+} | null;
 
 /** Billing unit of a price rule (pay.wage_rule_prices.unit) */
 export type WagePriceUnit = "LEG" | "ROUND_TRIP" | "DAY";
+
+/** Version-level calculation mode (pay.wage_rule_versions.pricing_mode) */
+export type WageCalcMode = "TIER" | "MILEAGE";
 
 /**
  * One price rule (pay.wage_rule_prices) - the ONLY pricing primitive:
@@ -43,14 +51,82 @@ export type WageTier = {
 export type WageRuleData = {
   id: string;
   name: string;
+  /** Department slot; NULL = the legacy global 默认 slot */
+  department_id: string | null;
+  /** Vehicle-class slot; NULL = default/big-truck bucket, "SMALL" = the van */
+  vehicle_class: string | null;
   owner_multiplier: number;
   bobtail_multiplier: number;
   overage_increment: number;
+  /** Width of the beyond-top-tier increment band in miles (doc: SAV/LA 50, PA 100) */
+  overage_band_miles: number;
+  /** TIER = mileage bands; MILEAGE = miles x rate + stops x per-stop (小车) */
+  pricing_mode: WageCalcMode;
+  /** MILEAGE mode: dollars per mile (e.g. the 17号小车 0.4/迈) */
+  per_mile_rate: number;
+  /** MILEAGE mode: dollars per manually entered stop */
+  per_stop_amount: number;
+  /** Per-day subsidies, version config instead of code (doc's 补贴 section) */
+  weekend_subsidy: number;
+  unload_subsidy: number;
+  attendance_subsidy: number;
+  daily_miles_subsidy: number;
+  daily_miles_threshold: number;
   /** Owner fuel subsidy per mile; 0 disables the subsidy line everywhere */
   fuel_subsidy_rate: number;
   tiers: WageTier[];
   price_rules: WagePriceRule[];
 };
+
+/**
+ * All ACTIVE wage versions indexed for the per-department x vehicle-class
+ * resolution. `byKey` keys `${departmentId ?? ""}|${vehicleClass ?? ""}`
+ * (the "" department = the legacy 默认 slot); `default` is that slot's
+ * version - the last fallback for drivers outside any department.
+ */
+export type WageRulesIndex = {
+  byKey: Record<string, WageRuleData>;
+  default: WageRuleData | null;
+};
+
+/** Normalize a truck's vehicle_class to the resolution key (non-SMALL = default) */
+export function normVehicleClass(vehicleClass: string | null | undefined): string | null {
+  return vehicleClass === "SMALL" ? "SMALL" : null;
+}
+
+function versionKey(departmentId: string | null, vehicleClass: string | null): string {
+  return `${departmentId ?? ""}|${vehicleClass ?? ""}`;
+}
+
+/**
+ * Resolve the wage version pricing one leg:
+ * 1. a TO-endpoint location pinned to another department prices under THAT
+ *    department first (the doc's "PA 回到 GA 按 GA 价"), trying the trip's
+ *    vehicle class then the department's default class;
+ * 2. otherwise the driver's department, same two-step class fallback;
+ * 3. otherwise the 默认 slot (NULL department, class-agnostic).
+ */
+export function resolveWageRule(
+  index: WageRulesIndex,
+  driverDepartmentId: string | null,
+  vehicleClass: string | null,
+  to: WageEndpoint
+): WageRuleData | null {
+  const cls = normVehicleClass(vehicleClass);
+  const endpointDept = to?.department_id ?? null;
+  const candidates: Array<[string | null, string | null]> = [];
+  if (endpointDept !== null && endpointDept !== driverDepartmentId) {
+    candidates.push([endpointDept, cls], [endpointDept, null]);
+  }
+  if (driverDepartmentId !== null) {
+    candidates.push([driverDepartmentId, cls], [driverDepartmentId, null]);
+  }
+  for (const [dept, vc] of candidates) {
+    const hit = index.byKey[versionKey(dept, vc)];
+    if (hit) return hit;
+  }
+  return index.default;
+}
 
 /** Round to cents so the controlled input and numeric(12,2) stay in sync. */
 function roundCents(value: number): number {
@@ -75,22 +151,25 @@ export function calcFuelSubsidy(input: {
 /**
  * Driver-price mileage tiers (the fallback when no rule matches): the leg
  * falls in the highest tier whose miles_from <= miles; past the top tier
- * every extra 50mi adds overage_increment
- * (e.g. top 250->$210 with +$30: 299->$210, 300->$240, 350->$270).
+ * every extra bandMiles-wide band adds overage_increment
+ * (e.g. top 250->$210 with +$30/50mi: 299->$210, 300->$240, 350->$270;
+ * PA's 100mi bands: top 400->$420 with +$80/100mi: 499->$420, 505->$500).
  */
 export function mileageTierWage(
   miles: number,
   tiers: WageTier[],
-  overageIncrement: number
+  overageIncrement: number,
+  bandMiles = 50
 ): number {
-  if (!Number.isFinite(miles) || miles <= 0 || tiers.length === 0) return 0;
+  if (!Number.isFinite(miles) || miles <= 0 || tiers.length === 0 || !(bandMiles > 0)) return 0;
   const sorted = [...tiers].sort((a, b) => a.miles_from - b.miles_from);
   let matched = sorted[0];
   for (const tier of sorted) {
     if (miles >= tier.miles_from) matched = tier;
     else break;
   }
-  const bands = Math.floor(miles / 50) - Math.floor(matched.miles_from / 50);
+  const bands =
+    Math.floor(miles / bandMiles) - Math.floor(matched.miles_from / bandMiles);
   const base = Number(matched.amount);
   return roundCents(bands > 0 ? base + overageIncrement * bands : base);
 }
@@ -179,13 +258,16 @@ export function matchPackageRule(
 }
 
 /**
- * Full per-trip wage against the single ACTIVE rule version:
+ * Full per-trip wage against the resolved rule version:
  * 1. the most specific matching LEG rule wins outright - its amount bills as
  *    the route price (owner column when negotiated, otherwise driver price x
  *    owner multiplier). An operation-agnostic rule price still takes the
  *    BOBTAIL discount; a rule that pins BOBTAIL (e.g. 码头空车) is already
  *    the hand-set final price and never discounts twice;
- * 2. otherwise the mileage tier table x (OWNER ? owner_multiplier : 1) x
+ * 2. MILEAGE versions (the 小车): miles x per_mile_rate + stopCount x
+ *    per_stop_amount x owner logic - no tiers, and no BOBTAIL discount
+ *    (the van burns the fuel deadhead or not);
+ * 3. otherwise the mileage tier table x (OWNER ? owner_multiplier : 1) x
  *    (BOBTAIL ? bobtail_multiplier : 1), rounded to cents.
  * priceAsDriver overrides the pricing identity: an owner-type driver flagged
  * as such bills at driver prices everywhere (rule driver column, no owner
@@ -199,9 +281,12 @@ export function calcTripWage(input: {
   miles: number;
   from?: WageEndpoint;
   to?: WageEndpoint;
+  /** Manually entered stop count (MILEAGE mode, the 小车's 停靠点) */
+  stopCount?: number;
   rule: WageRuleData;
 }): number {
   const billsAsOwner = input.driverType === "OWNER" && !input.priceAsDriver;
+  const ownerX = billsAsOwner ? input.rule.owner_multiplier : 1;
   const legRule = matchingLegRules({ ...input, rules: input.rule.price_rules })[0];
   if (legRule) {
     const bobtailX =
@@ -213,8 +298,19 @@ export function calcTripWage(input: {
       : legRule.driver_amount;
     return roundCents(amount * bobtailX);
   }
-  const tier = mileageTierWage(input.miles, input.rule.tiers, input.rule.overage_increment);
-  const ownerX = billsAsOwner ? input.rule.owner_multiplier : 1;
+  if (input.rule.pricing_mode === "MILEAGE") {
+    const stops = Math.max(0, Math.floor(input.stopCount ?? 0) || 0);
+    const amount =
+      (Number.isFinite(input.miles) ? input.miles : 0) * input.rule.per_mile_rate +
+      stops * input.rule.per_stop_amount;
+    return roundCents(amount * ownerX);
+  }
+  const tier = mileageTierWage(
+    input.miles,
+    input.rule.tiers,
+    input.rule.overage_increment,
+    input.rule.overage_band_miles
+  );
   const bobtailX = input.operation === "BOBTAIL" ? input.rule.bobtail_multiplier : 1;
   return roundCents(tier * ownerX * bobtailX);
 }

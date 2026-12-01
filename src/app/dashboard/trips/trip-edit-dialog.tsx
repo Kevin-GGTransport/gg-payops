@@ -11,7 +11,13 @@ import { LocationPicker, type LocationOption } from "@/components/location-picke
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { calcFuelSubsidy, calcTripWage, type WageRuleData } from "@/lib/wage";
+import {
+  calcFuelSubsidy,
+  calcTripWage,
+  normVehicleClass,
+  resolveWageRule,
+  type WageRulesIndex
+} from "@/lib/wage";
 import type { DriverType, OperationType } from "@/lib/labels";
 import type { OperationOption } from "../trip-entry-form";
 import type { TripEditRow } from "@/lib/queries/trips";
@@ -60,7 +66,7 @@ function DialogField({
 export type TripEditDictionaries = {
   locations: LocationOption[];
   operations: OperationOption[];
-  wageRule: WageRuleData | null;
+  wageRules: WageRulesIndex;
 };
 
 /**
@@ -84,7 +90,7 @@ export function TripEditDialog({
   /** Serialized filters the save redirects back to */
   returnTo: string;
 }) {
-  const { locations, operations, wageRule } = dictionaries;
+  const { locations, operations, wageRules } = dictionaries;
 
   // Stored endpoint -> picker value: the loc: pick when the row is in the
   // dictionary, else txt:<code> (an INACTIVE location still resolves by code
@@ -112,7 +118,7 @@ export function TripEditDialog({
               trip={trip}
               locations={locations}
               operations={operations}
-              wageRule={wageRule}
+              wageRules={wageRules}
               returnTo={returnTo}
               endpointInitial={endpointInitial}
             />
@@ -129,19 +135,21 @@ function EditForm({
   trip,
   locations,
   operations,
-  wageRule,
+  wageRules,
   returnTo,
   endpointInitial
 }: {
   trip: TripEditRow;
   locations: LocationOption[];
   operations: OperationOption[];
-  wageRule: WageRuleData | null;
+  wageRules: WageRulesIndex;
   returnTo: string;
   endpointInitial: (locationId: string | null, code: string | null) => string;
 }) {
   const [dateValue, setDateValue] = React.useState(trip.trip_date);
   const [operation, setOperation] = React.useState(trip.operation);
+  // 小车 per-stop pricing: the stored count opens as the value
+  const [stopValue, setStopValue] = React.useState(String(trip.stop_count ?? 0));
   const operationRequiresLoad = (code: string) =>
     operations.find(o => o.code === code)?.requires_load ?? true;
   const [loadNoValue, setLoadNoValue] = React.useState(
@@ -200,8 +208,15 @@ function EditForm({
   const wageEndpoint = (value: string) =>
     locations.find(l => `loc:${l.id}` === value) ?? null;
 
-  // Every trip prices by the single ACTIVE rule version
-  const rule = wageRule;
+  // The trip prices by its own resolved version: driver department x the
+  // truck's class off the snapshot, overridden by the TO endpoint's department
+  const rule = React.useMemo(
+    () =>
+      resolveWageRule(wageRules, trip.department_id, normVehicleClass(trip.vehicle_class), wageEndpoint(toValue)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wageEndpoint closes over the stable locations prop
+    [wageRules, trip.department_id, trip.vehicle_class, toValue]
+  );
+  const mileageMode = rule?.pricing_mode === "MILEAGE";
   const autoPay = React.useMemo(
     () =>
       rule
@@ -213,11 +228,12 @@ function EditForm({
             miles: Number(milesValue) || 0,
             from: wageEndpoint(fromValue),
             to: wageEndpoint(toValue),
+            stopCount: Number(stopValue) || 0,
             rule
           })
         : 0,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wageEndpoint closes over the stable locations prop
-    [operation, milesValue, fromValue, toValue, rule]
+    [operation, milesValue, stopValue, fromValue, toValue, rule]
   );
 
   const payValue = manualPay ?? autoPay.toFixed(2);
@@ -326,6 +342,36 @@ function EditForm({
             className={`${fieldInput} text-right font-mono`}
           />
         </DialogField>
+        {mileageMode && (
+          <DialogField label="停靠点数" hint="小车：工资 = 里程×单价 + 停靠点×停靠价">
+            <Input
+              type="number"
+              name="stop_count"
+              min={0}
+              max={99}
+              step={1}
+              value={stopValue}
+              onChange={e => setStopValue(e.target.value)}
+              aria-label="行程停靠点数"
+              className={`${fieldInput} text-right font-mono`}
+            />
+          </DialogField>
+        )}
+        {(rule?.unload_subsidy ?? 0) > 0 && (
+          <DialogField label="卸货协助" hint="勾选后工资单按补贴参数汇总">
+            <label className="flex h-9 items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="row-check"
+                name="helped_unload"
+                value="1"
+                defaultChecked={trip.helped_unload}
+                aria-label="行程卸货协助"
+              />
+              本趟帮忙卸货
+            </label>
+          </DialogField>
+        )}
         <DialogField label="加油 (gal)">
           <Input
             type="number"

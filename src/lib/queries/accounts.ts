@@ -4,8 +4,10 @@ import type { DriverType } from "@/lib/labels";
 
 /**
  * One login account as shown on the accounts page. `roles` aggregates the
- * user's role stamps (code + Chinese name); `linked_driver_*` is the driver
- * profile this account is scoped to, if any. password_hash is never selected.
+ * user's role stamps (code + Chinese name); `departments` aggregates the
+ * account's department grants (empty = global visibility);
+ * `linked_driver_*` is the driver profile this account is scoped to, if any.
+ * password_hash is never selected.
  */
 export type AccountRow = {
   id: string;
@@ -15,6 +17,7 @@ export type AccountRow = {
   is_active: boolean;
   last_login_at: string | null;
   roles: Array<{ code: string; name: string }>;
+  departments: Array<{ id: string; code: string }>;
   linked_driver_id: string | null;
   linked_driver_name: string | null;
 };
@@ -30,6 +33,13 @@ const ACCOUNT_SELECT = Prisma.sql`
            JOIN common.roles r ON r.id = ur.role_id
            WHERE ur.user_id = u.id
          ), '[]'::jsonb) AS roles,
+         COALESCE((
+           SELECT jsonb_agg(jsonb_build_object('id', dep.id::text, 'code', dep.code)
+                            ORDER BY dep.sort_order, dep.code)
+           FROM common.user_departments ud
+           JOIN ops.departments dep ON dep.id = ud.department_id
+           WHERE ud.user_id = u.id
+         ), '[]'::jsonb) AS departments,
          d.id::text AS linked_driver_id,
          d.full_name AS linked_driver_name
   FROM common.users u

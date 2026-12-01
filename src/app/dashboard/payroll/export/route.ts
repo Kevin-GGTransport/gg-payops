@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 
-import { requirePermission, getLinkedDriverId } from "@/lib/permissions";
+import { requirePermission, getLinkedDriverId, getUserDepartmentIds } from "@/lib/permissions";
 import { DRIVER_TYPE_LABELS } from "@/lib/labels";
 import { defaultPeriod, periodLabel, periodOf, type Period } from "@/lib/period";
 import { listOperationTypes } from "@/lib/queries/operations";
@@ -107,6 +107,10 @@ function addDriverSheet(
   period: Period,
   opLabels: Map<string, string>
 ) {
+  const otherSubsidy =
+    Number(driver.total_weekend_subsidy) +
+    Number(driver.total_unload_subsidy) +
+    Number(driver.total_attendance_subsidy);
   const sheet = workbook.addWorksheet(name);
   sheet.columns = [
     { width: 12 }, { width: 16 }, { width: 24 }, { width: 10 }, { width: 10 },
@@ -171,6 +175,13 @@ function addDriverSheet(
     gridify(fuel, true);
   }
 
+  // Version-config subsidies (weekend/unload/attendance) as one settlement
+  // line, same Driver-column placement so the column sum stays the payable
+  if (otherSubsidy !== 0) {
+    const line = sheet.addRow(["", "其他补助", "", "", "", "", null, Number(otherSubsidy.toFixed(2))]);
+    gridify(line, true);
+  }
+
   // Custom-fee settlement lines: amount (ADDS to the payout) in the Driver
   // column, label + miles + note under Nature so the money stays explained
   // on the printed sheet
@@ -187,7 +198,7 @@ function addDriverSheet(
 
   const total = sheet.addRow([
     "Total", "", "", "", "", "",
-    totalMiles, Number((totalPay + subsidy + feeSum).toFixed(2))
+    totalMiles, Number((totalPay + subsidy + otherSubsidy + feeSum).toFixed(2))
   ]);
   gridify(total, true);
 }
@@ -204,10 +215,27 @@ export async function GET(request: Request) {
   const period: Period =
     param && /^\d{4}-\d{2}-\d{2}$/.test(param) ? periodOf(param) : defaultPeriod();
 
-  // Driver-scoped accounts export only their own sheet, never the fleet's
+  // Driver-scoped accounts export only their own sheet, never the fleet's;
+  // department-scoped accounts export only their granted departments (an
+  // optional ?dept= from the payroll page's filter narrows within the grants)
   const scopedDriverId = await getLinkedDriverId();
+  const scopeDeptIds = await getUserDepartmentIds();
+  const deptParam = url.searchParams.get("dept") ?? "";
+  const chosenDept =
+    /^\d+$/.test(deptParam) && (scopeDeptIds === null || scopeDeptIds.includes(deptParam))
+      ? deptParam
+      : "";
+  const effectiveDeptIds = scopedDriverId
+    ? null
+    : scopeDeptIds === null
+      ? chosenDept
+        ? [chosenDept]
+        : null
+      : chosenDept
+        ? [chosenDept]
+        : scopeDeptIds;
   const [rows, operations] = await Promise.all([
-    mergedPeriodStatements(period, scopedDriverId),
+    mergedPeriodStatements(period, scopedDriverId, effectiveDeptIds),
     listOperationTypes()
   ]);
 
@@ -228,7 +256,7 @@ export async function GET(request: Request) {
   const headerCells = [
     "车号", "姓名", "类型", "出勤天数",
     ...opCodes,
-    "总段数", "总里程(mi)", "加油(gal)", "燃油补助($)", "费用($)", "本期工资($)"
+    "总段数", "总里程(mi)", "加油(gal)", "燃油补助($)", "其他补助($)", "费用($)", "本期工资($)"
   ];
   summary.columns = [
     { width: 18 }, { width: 12 }, { width: 8 }, { width: 10 },
@@ -236,7 +264,9 @@ export async function GET(request: Request) {
     { width: 9 }, { width: 12, style: { numFmt: FMT_MI } },
     { width: 10, style: { numFmt: FMT_ONE } },
     { width: 12, style: { numFmt: FMT_MONEY } },
-    { width: 11, style: { numFmt: FMT_MONEY } }, { width: 13, style: { numFmt: FMT_MONEY } }
+    { width: 11, style: { numFmt: FMT_MONEY } },
+    { width: 11, style: { numFmt: FMT_MONEY } }, { width: 11, style: { numFmt: FMT_MONEY } },
+    { width: 13, style: { numFmt: FMT_MONEY } }
   ];
   const title = summary.addRow([`核算周期 ${periodLabel(period)}（${period.start} ~ ${period.end}）`]);
   title.font = { bold: true, size: 12 };
@@ -248,25 +278,38 @@ export async function GET(request: Request) {
   // only covers historical weeks entered before the fuel section existed
   const fuelGal = (r: (typeof rows)[number]) =>
     Number(r.fuel_gal) > 0 ? Number(r.fuel_gal) : Number(r.total_fuel);
+  // The summary 本期工资 = the detail sheets' Total: pay + fuel + other subsidies + fees
+  const payable = (r: (typeof rows)[number]) =>
+    Number(r.total_pay) +
+    Number(r.total_fuel_subsidy) +
+    Number(r.total_weekend_subsidy) +
+    Number(r.total_unload_subsidy) +
+    Number(r.total_attendance_subsidy) +
+    Number(r.total_custom_fees);
   for (const r of rows) {
     summary.addRow([
       r.trucks, r.full_name, DRIVER_TYPE_LABELS[r.driver_type], r.trip_days,
       ...opCodes.map(code => r.op_counts[code] ?? 0),
       r.leg_count, Math.round(Number(r.total_miles)), fuelGal(r),
-      Number(r.total_fuel_subsidy), Number(r.total_custom_fees),
-      Number(r.total_pay) + Number(r.total_custom_fees)
+      Number(r.total_fuel_subsidy),
+      Number(r.total_weekend_subsidy) + Number(r.total_unload_subsidy) + Number(r.total_attendance_subsidy),
+      Number(r.total_custom_fees),
+      payable(r)
     ]);
   }
   const attended = rows.filter(r => r.leg_count > 0).length;
   const sum = (pick: (r: (typeof rows)[number]) => number) => rows.reduce((acc, r) => acc + pick(r), 0);
+  const otherSubsidySum = (r: (typeof rows)[number]) =>
+    Number(r.total_weekend_subsidy) + Number(r.total_unload_subsidy) + Number(r.total_attendance_subsidy);
   const totals = summary.addRow([
     "合计", `${attended} 人出勤`, "",
     sum(r => r.trip_days),
     ...opCodes.map(code => sum(r => r.op_counts[code] ?? 0)),
     sum(r => r.leg_count),
     sum(r => Math.round(Number(r.total_miles))), sum(fuelGal),
-    sum(r => Number(r.total_fuel_subsidy)), sum(r => Number(r.total_custom_fees)),
-    sum(r => Number(r.total_pay) + Number(r.total_custom_fees))
+    sum(r => Number(r.total_fuel_subsidy)), sum(otherSubsidySum),
+    sum(r => Number(r.total_custom_fees)),
+    sum(payable)
   ]);
   totals.font = { bold: true };
 

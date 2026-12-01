@@ -421,10 +421,15 @@ export function RulesEditor({
       }
     ]);
 
+  // Calculation mode of this version (TIER = mileage bands, MILEAGE = the
+  // 小车's per-mile + per-stop): the mode is version state, the tier table
+  // only applies in TIER mode
+  const [calcMode, setCalcMode] = React.useState<"TIER" | "MILEAGE">(version.pricing_mode === "MILEAGE" ? "MILEAGE" : "TIER");
+
   return (
     <form id="wage-rules-edit" action={saveVersion} aria-label="工资规则编辑">
       <input type="hidden" name="id" value={version.id} />
-      <input type="hidden" name="tier_count" value={tiers.length} />
+      <input type="hidden" name="tier_count" value={calcMode === "MILEAGE" ? 0 : tiers.length} />
       <input type="hidden" name="price_count" value={prices.length} />
 
       <div className="grid gap-5 px-4 py-4">
@@ -462,14 +467,118 @@ export function RulesEditor({
             className="md:col-span-2"
           />
           <NumberField
-            label="超档递增（$/50mi）"
+            label="超档递增（$）"
             name="overage_increment"
             min={0}
             step={0.01}
             defaultValue={Number(version.overage_increment).toFixed(2)}
             className="md:col-span-2"
           />
+          <NumberField
+            label="超档带宽（mi）"
+            name="overage_band_miles"
+            min={1}
+            step={1}
+            defaultValue={String(version.overage_band_miles)}
+            className="md:col-span-2"
+          />
         </FormGrid>
+
+        <div>
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+            计价方式（决定兜底算法：里程档 vs 按里程+停靠点）
+          </p>
+          <div className="flex flex-wrap items-center gap-4 text-[13px]">
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="radio"
+                name="pricing_mode"
+                value="TIER"
+                checked={calcMode === "TIER"}
+                onChange={() => setCalcMode("TIER")}
+              />
+              里程档（普通大车）
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="radio"
+                name="pricing_mode"
+                value="MILEAGE"
+                checked={calcMode === "MILEAGE"}
+                onChange={() => setCalcMode("MILEAGE")}
+              />
+              按里程 + 停靠点（小车）
+            </label>
+          </div>
+          {calcMode === "MILEAGE" && (
+            <FormGrid className="mt-3 gap-x-3 px-0 md:grid-cols-6">
+              <NumberField
+                label="里程单价（$/mi）"
+                name="per_mile_rate"
+                min={0.001}
+                step={0.001}
+                defaultValue={String(Number(version.per_mile_rate ?? 0))}
+                className="md:col-span-2"
+              />
+              <NumberField
+                label="每停靠点（$）"
+                name="per_stop_amount"
+                min={0}
+                step={0.01}
+                defaultValue={String(Number(version.per_stop_amount ?? 0))}
+                className="md:col-span-2"
+              />
+            </FormGrid>
+          )}
+        </div>
+
+        <div>
+          <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+            补贴参数（0 = 关闭；周末/出勤按天、卸货按腿，工资单自动汇总）
+          </p>
+          <FormGrid className="gap-x-3 px-0 md:grid-cols-6">
+            <NumberField
+              label="周末加班（$/天）"
+              name="weekend_subsidy"
+              min={0}
+              step={0.01}
+              defaultValue={Number(version.weekend_subsidy).toFixed(2)}
+              className="md:col-span-2"
+            />
+            <NumberField
+              label="卸货补贴（$/腿）"
+              name="unload_subsidy"
+              min={0}
+              step={0.01}
+              defaultValue={Number(version.unload_subsidy).toFixed(2)}
+              className="md:col-span-2"
+            />
+            <NumberField
+              label="出勤补助（$/天）"
+              name="attendance_subsidy"
+              min={0}
+              step={0.01}
+              defaultValue={Number(version.attendance_subsidy).toFixed(2)}
+              className="md:col-span-2"
+            />
+            <NumberField
+              label="日里程补助（$/天）"
+              name="daily_miles_subsidy"
+              min={0}
+              step={0.01}
+              defaultValue={Number(version.daily_miles_subsidy).toFixed(2)}
+              className="md:col-span-2"
+            />
+            <NumberField
+              label="日里程阈值（mi）"
+              name="daily_miles_threshold"
+              min={0}
+              step={0.1}
+              defaultValue={Number(version.daily_miles_threshold).toFixed(1)}
+              className="md:col-span-2"
+            />
+          </FormGrid>
+        </div>
 
         <div>
           <div className="mb-1.5 flex items-center justify-between">
@@ -536,37 +645,39 @@ export function RulesEditor({
           </button>
         </div>
 
-        <div>
-          <div className="mb-1.5 flex items-center justify-between">
-            <p className="text-xs font-medium text-muted-foreground">
-              里程档位（兜底：无规则命中的行程按此计价；首档 1、按 50 递进）
-            </p>
+        {calcMode === "TIER" && (
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <p className="text-xs font-medium text-muted-foreground">
+                里程档位（兜底：无规则命中的行程按此计价；首档 1、边界递增即可，超档按上方带宽递增）
+              </p>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>起算里程 (mi)</th>
+                  <th className="num">司机价 ($)</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {tiers.map((tier, i) => (
+                  <TierRow
+                    key={i}
+                    index={i}
+                    row={tier}
+                    onFieldChange={updateTier}
+                    onRemove={removeTier}
+                  />
+                ))}
+              </tbody>
+            </table>
+            <button type="button" className="add-row-bar" onClick={addTier}>
+              <PlusIcon className="size-3.5" />
+              添加档位
+            </button>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>起算里程 (mi)</th>
-                <th className="num">司机价 ($)</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {tiers.map((tier, i) => (
-                <TierRow
-                  key={i}
-                  index={i}
-                  row={tier}
-                  onFieldChange={updateTier}
-                  onRemove={removeTier}
-                />
-              ))}
-            </tbody>
-          </table>
-          <button type="button" className="add-row-bar" onClick={addTier}>
-            <PlusIcon className="size-3.5" />
-            添加档位
-          </button>
-        </div>
+        )}
       </div>
     </form>
   );

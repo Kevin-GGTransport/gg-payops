@@ -15,6 +15,7 @@ const FIELDS = [
   "name",
   "location_type",
   "class_tag",
+  "department_id",
   "address_line",
   "city",
   "state_code",
@@ -35,6 +36,17 @@ export async function saveLocation(formData: FormData) {
   const stateCode = str(formData, "state_code").toUpperCase() || null;
   const postalCode = str(formData, "postal_code") || null;
   const classTag = str(formData, "class_tag") || null;
+  // Cross-department leg pricing: digits-only id must exist, else unscoped
+  const departmentRaw = str(formData, "department_id");
+  const departmentId = /^\d+$/.test(departmentRaw)
+    ? (
+        await prisma.$queryRaw<Array<{ exists: boolean }>>`
+          SELECT EXISTS (SELECT 1 FROM ops.departments WHERE id = ${departmentRaw}::bigint) AS exists
+        `
+      )[0]?.exists
+      ? departmentRaw
+      : null
+    : null;
   // Map picker coordinates (optional; both or neither)
   const latitudeRaw = str(formData, "latitude");
   const longitudeRaw = str(formData, "longitude");
@@ -74,6 +86,7 @@ export async function saveLocation(formData: FormData) {
       UPDATE ops.locations SET
         code = ${code}, name = ${name}, location_type = ${locationType}::ops.location_type,
         is_base = ${locationType === "BASE"}, class_tag = ${classTag},
+        department_id = ${departmentId}::bigint,
         address_line = ${addressLine}, city = ${city}, state_code = ${stateCode}, postal_code = ${postalCode},
         latitude = ${lat}::decimal(9,6), longitude = ${lng}::decimal(9,6),
         updated_at = now()
@@ -81,10 +94,10 @@ export async function saveLocation(formData: FormData) {
     `;
   } else {
     await prisma.$executeRaw`
-      INSERT INTO ops.locations(code, name, location_type, is_base, class_tag, address_line, city, state_code, postal_code, latitude, longitude)
+      INSERT INTO ops.locations(code, name, location_type, is_base, class_tag, department_id, address_line, city, state_code, postal_code, latitude, longitude)
       VALUES (
         ${code}, ${name},
-        ${locationType}::ops.location_type, ${locationType === "BASE"}, ${classTag},
+        ${locationType}::ops.location_type, ${locationType === "BASE"}, ${classTag}, ${departmentId}::bigint,
         ${addressLine}, ${city}, ${stateCode}, ${postalCode},
         ${lat}::decimal(9,6), ${lng}::decimal(9,6)
       )

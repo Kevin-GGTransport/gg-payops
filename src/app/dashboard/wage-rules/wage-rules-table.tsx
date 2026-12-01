@@ -28,13 +28,30 @@ export function WageRulesTable({
     {
       id: "name",
       header: "版本",
-      size: 200,
+      size: 180,
       cell: ({ row }) => <span className="mono strong">{row.original.name}</span>
+    },
+    {
+      id: "scope",
+      header: "部门 / 车型",
+      size: 116,
+      cell: ({ row }) => {
+        const v = row.original;
+        const dept = v.department_code ?? "默认";
+        const cls =
+          v.vehicle_class === "SMALL" ? "小车" : v.department_code ? "大车" : null;
+        return (
+          <span className="mono">
+            {dept}
+            {cls && <span className="text-muted-foreground"> · {cls}</span>}
+          </span>
+        );
+      }
     },
     {
       id: "created_on",
       header: "创建日期",
-      size: 110,
+      size: 100,
       cell: ({ row }) => <span className="mono">{row.original.created_on}</span>
     },
     {
@@ -55,10 +72,13 @@ export function WageRulesTable({
       meta: { cellClass: "text-muted-foreground" },
       cell: ({ row }) => {
         const v = row.original;
+        const mode =
+          v.pricing_mode === "MILEAGE"
+            ? `按里程 $${Number(v.per_mile_rate ?? 0).toFixed(2)}/mi + 每停靠点 $${Number(v.per_stop_amount ?? 0).toFixed(2)}`
+            : `价格规则 ${v.price_rule_count} 条 · ${v.tier_count} 档 ${money(v.min_amount)}~${money(v.max_amount)} 兜底`;
         return (
           <span>
-            价格规则 {v.price_rule_count} 条 · {v.tier_count} 档 {money(v.min_amount)}~
-            {money(v.max_amount)} 兜底 · 车主×{Number(v.owner_multiplier).toFixed(2)}
+            {mode} · 车主×{Number(v.owner_multiplier).toFixed(2)}
           </span>
         );
       }

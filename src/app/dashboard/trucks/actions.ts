@@ -21,6 +21,8 @@ const FIELDS = [
   "plate_no",
   "truck_type",
   "capacity_note",
+  "vehicle_class",
+  "department_id",
   "notes",
   "ownership_kind",
   "owner_driver_id"
@@ -71,6 +73,19 @@ export async function saveTruck(formData: FormData) {
   const plateNo = str(formData, "plate_no") || null;
   const truckType = str(formData, "truck_type") || null;
   const capacityNote = str(formData, "capacity_note") || null;
+  // Vehicle size class; anything but SMALL prices as the default bucket
+  const vehicleClass = str(formData, "vehicle_class") === "SMALL" ? "SMALL" : "STANDARD";
+  // Whitelisted against the departments table ("" = unassigned)
+  const departmentRaw = str(formData, "department_id");
+  const departmentId = /^\d+$/.test(departmentRaw)
+    ? (
+        await prisma.$queryRaw<Array<{ exists: boolean }>>`
+          SELECT EXISTS (SELECT 1 FROM ops.departments WHERE id = ${departmentRaw}::bigint) AS exists
+        `
+      )[0]?.exists
+      ? departmentRaw
+      : null
+    : null;
   const notes = str(formData, "notes") || null;
   const ownershipKind = str(formData, "ownership_kind");
   const ownerDriverId = str(formData, "owner_driver_id") || null;
@@ -110,14 +125,16 @@ export async function saveTruck(formData: FormData) {
           plate_no = ${plateNo},
           truck_type = ${truckType},
           capacity_note = ${capacityNote},
+          vehicle_class = ${vehicleClass},
+          department_id = ${departmentId}::bigint,
           notes = ${notes},
           updated_at = now()
         WHERE id = ${id}::bigint
       `;
     } else {
       const inserted = await prisma.$queryRaw<{ id: string }[]>`
-        INSERT INTO ops.trucks(truck_code, plate_no, truck_type, capacity_note, notes)
-        VALUES (${code}, ${plateNo}, ${truckType}, ${capacityNote}, ${notes})
+        INSERT INTO ops.trucks(truck_code, plate_no, truck_type, capacity_note, vehicle_class, department_id, notes)
+        VALUES (${code}, ${plateNo}, ${truckType}, ${capacityNote}, ${vehicleClass}, ${departmentId}::bigint, ${notes})
         RETURNING id::text
       `;
       truckId = inserted[0].id;

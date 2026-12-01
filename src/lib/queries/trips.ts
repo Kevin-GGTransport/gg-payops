@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { DriverType, OperationType } from "@/lib/labels";
 import type { Period } from "@/lib/period";
+import { departmentScopeClause } from "@/lib/queries/departments";
 
 export type TripRow = {
   id: string;
@@ -13,6 +14,11 @@ export type TripRow = {
   driver_type: DriverType;
   /** Owner flagged to bill at driver prices (pricing identity override) */
   price_as_driver: boolean;
+  /** The driver's current department (attribution, not a pay snapshot) */
+  department_id: string | null;
+  department_code: string | null;
+  /** Trip truck's size class off the snapshot (SMALL trips price differently) */
+  vehicle_class: string | null;
   trip_date: string;
   operation: OperationType;
   load_no: string;
@@ -20,6 +26,9 @@ export type TripRow = {
   to_location_id: string | null;
   from_code: string | null;
   to_code: string | null;
+  /** Manually entered stop count (SMALL trucks) */
+  stop_count: number;
+  helped_unload: boolean;
   miles: string;
   fuel_gallons: string;
   pay_amount: string;
@@ -41,10 +50,13 @@ const TRIP_SELECT = Prisma.sql`
   SELECT t.id::text, t.driver_id::text, t.driver_name,
          t.truck_snapshot->>'truck_code' AS truck_code,
          d.driver_type::text AS driver_type, d.price_as_driver,
+         d.department_id::text AS department_id, dep.code AS department_code,
+         t.truck_snapshot->>'vehicle_class' AS vehicle_class,
          to_char(t.trip_date, 'YYYY-MM-DD') AS trip_date,
          t.operation::text AS operation, t.load_no,
          t.from_location_id::text AS from_location_id,
          t.to_location_id::text AS to_location_id,
+         t.stop_count, t.helped_unload,
          f.code AS from_code, o.code AS to_code,
          t.miles::text, t.fuel_gallons::text, t.pay_amount::text, t.fuel_subsidy::text,
          t.notes, t.created_at,
@@ -62,6 +74,7 @@ const TRIP_SELECT = Prisma.sql`
          ) AS locked
   FROM pay.trips t
   JOIN ops.drivers d ON d.id = t.driver_id
+  LEFT JOIN ops.departments dep ON dep.id = d.department_id
   LEFT JOIN ops.locations f ON f.id = t.from_location_id
   LEFT JOIN ops.locations o ON o.id = t.to_location_id
 `;
@@ -77,6 +90,10 @@ export type TripEditRow = {
   driver_type: DriverType | null;
   /** Owner flagged to bill at driver prices (pricing identity override) */
   price_as_driver: boolean;
+  /** The driver's current department (write-side scope assertions) */
+  department_id: string | null;
+  /** Trip truck's size class off the snapshot (SMALL trips price differently) */
+  vehicle_class: string | null;
   trip_date: string;
   operation: string;
   load_no: string;
@@ -84,6 +101,9 @@ export type TripEditRow = {
   to_location_id: string | null;
   from_code: string | null;
   to_code: string | null;
+  /** Manually entered stop count (SMALL trucks) */
+  stop_count: number;
+  helped_unload: boolean;
   miles: string;
   fuel_gallons: string;
   pay_amount: string;
@@ -111,10 +131,13 @@ export async function getTripsByIds(ids: string[]): Promise<TripEditRow[]> {
   return prisma.$queryRaw<TripEditRow[]>`
     SELECT t.id::text, t.driver_id::text, t.driver_name,
            d.driver_type::text AS driver_type, d.price_as_driver,
+           d.department_id::text AS department_id,
+           t.truck_snapshot->>'vehicle_class' AS vehicle_class,
            to_char(t.trip_date, 'YYYY-MM-DD') AS trip_date,
            t.operation::text AS operation, t.load_no,
            t.from_location_id::text AS from_location_id,
            t.to_location_id::text AS to_location_id,
+           t.stop_count, t.helped_unload,
            f.code AS from_code, o.code AS to_code,
            t.miles::text, t.fuel_gallons::text, t.pay_amount::text, t.fuel_subsidy::text,
            t.notes,
@@ -147,12 +170,23 @@ export async function listTrips(filter: {
   dateTo?: string;
   page?: number;
   pageSize?: number;
+  /** NULL = global (no clause); non-empty = only those departments */
+  departmentIds?: string[] | null;
 }): Promise<TripListRow[]> {
   const clauses: Prisma.Sql[] = [];
   if (filter.dateFrom) clauses.push(Prisma.sql`t.trip_date >= ${filter.dateFrom}::date`);
   if (filter.dateTo) clauses.push(Prisma.sql`t.trip_date <= ${filter.dateTo}::date`);
   if (filter.driverIds && filter.driverIds.length > 0) {
     clauses.push(Prisma.sql`t.driver_id IN (${Prisma.join(filter.driverIds.map(id => Prisma.sql`${id}::bigint`))})`);
+  }
+  // Join-style builder: the clause must NOT carry departmentScopeClause's
+  // leading AND (that one is for WHERE 1 = 1 direct-append call sites)
+  if (filter.departmentIds && filter.departmentIds.length > 0) {
+    clauses.push(
+      Prisma.sql`d.department_id IN (${Prisma.join(
+        filter.departmentIds.map(id => Prisma.sql`${id}::bigint`)
+      )})`
+    );
   }
   if (filter.operation) {
     clauses.push(Prisma.sql`t.operation = ${filter.operation}`);
@@ -186,6 +220,8 @@ export type DriverPeriodTripRow = {
   driver_name: string | null;
   driver_type: DriverType;
   price_as_driver: boolean;
+  /** Trip truck's size class off the snapshot (SMALL trips price differently) */
+  vehicle_class: string | null;
   trip_date: string;
   operation: OperationType;
   load_no: string;
@@ -193,6 +229,9 @@ export type DriverPeriodTripRow = {
   to_location_id: string | null;
   from_code: string | null;
   to_code: string | null;
+  /** Manually entered stop count (SMALL trucks) */
+  stop_count: number;
+  helped_unload: boolean;
   miles: string;
   fuel_gallons: string;
   pay_amount: string;
@@ -298,10 +337,12 @@ export async function driverPeriodTrips(period: Period, driverId: string) {
   const rows = await prisma.$queryRaw<DriverPeriodTripRow[]>`
     SELECT t.id::text, t.driver_id::text, t.driver_name,
            d.driver_type::text AS driver_type, d.price_as_driver,
+           t.truck_snapshot->>'vehicle_class' AS vehicle_class,
            to_char(t.trip_date, 'YYYY-MM-DD') AS trip_date,
            t.operation::text AS operation, t.load_no,
            t.from_location_id::text AS from_location_id,
            t.to_location_id::text AS to_location_id,
+           t.stop_count, t.helped_unload,
            f.code AS from_code, o.code AS to_code,
            t.miles::text, t.fuel_gallons::text, t.pay_amount::text, t.fuel_subsidy::text,
            t.notes,
@@ -339,7 +380,8 @@ export async function driverPeriodTrips(period: Period, driverId: string) {
  * Keys off the settlement override so claimed legs count in their paying
  * period.
  */
-export async function periodPayTotals() {
+export async function periodPayTotals(departmentIds?: string[] | null) {
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`);
   const rows = await prisma.$queryRaw<Array<{ period_start: string; legs: number; pay: string }>>`
     SELECT (COALESCE(t.settle_date, t.trip_date)
             - ((extract(dow from COALESCE(t.settle_date, t.trip_date)) + 1) % 7) * interval '1 day')::date::text
@@ -347,6 +389,8 @@ export async function periodPayTotals() {
            count(*)::int AS legs,
            COALESCE(SUM(t.pay_amount), 0)::text AS pay
     FROM pay.trips t
+    JOIN ops.drivers d ON d.id = t.driver_id
+    WHERE 1 = 1 ${deptClause}
     GROUP BY 1
   `;
   return Object.fromEntries(

@@ -1,10 +1,13 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { Period } from "@/lib/period";
 import { chainDayLegs } from "@/lib/queries/trips";
+import { departmentScopeClause } from "@/lib/queries/departments";
 
 /**
  * Period statistics for the fleet-wide 数据统计 page. Raw-SQL access only -
  * values cross the RSC boundary as plain strings (bigint ids, decimals).
+ * `departmentIds` scopes every stat to the account's grants (NULL = global).
  */
 
 /**
@@ -13,14 +16,17 @@ import { chainDayLegs } from "@/lib/queries/trips";
  * state miles). States with no miles at all drop out.
  */
 export async function stateMileageByPeriod(
-  period: Period
+  period: Period,
+  departmentIds?: string[] | null
 ): Promise<Array<{ state: string; miles: string }>> {
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`);
   return prisma.$queryRaw<Array<{ state: string; miles: string }>>`
     SELECT e->>'stateCode' AS state,
            sum((e->>'miles')::numeric)::text AS miles
     FROM pay.payroll_statements s
+    JOIN ops.drivers d ON d.id = s.driver_id
     CROSS JOIN LATERAL jsonb_array_elements(s.fuel_detail) e
-    WHERE s.period_start = ${period.start}::date
+    WHERE s.period_start = ${period.start}::date ${deptClause}
     GROUP BY 1
     HAVING sum((e->>'miles')::numeric) > 0
     ORDER BY 1
@@ -100,7 +106,11 @@ const round2 = (x: number) => Math.round(x * 100) / 100;
  * keep their rows but show 未回 Base instead of numbers; legs that break
  * the chain without departing Base are dropped, like the sheet's H=0 rows.
  */
-export async function periodLoadAllocations(period: Period): Promise<LoadAllocations> {
+export async function periodLoadAllocations(
+  period: Period,
+  departmentIds?: string[] | null
+): Promise<LoadAllocations> {
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`);
   const legs = await prisma.$queryRaw<AllocationLeg[]>`
     SELECT t.id::text AS id,
            t.driver_id::text AS driver_id,
@@ -120,6 +130,7 @@ export async function periodLoadAllocations(period: Period): Promise<LoadAllocat
     LEFT JOIN ops.locations o ON o.id = t.to_location_id
     WHERE COALESCE(t.settle_date, t.trip_date) >= ${period.start}::date
       AND COALESCE(t.settle_date, t.trip_date) <= ${period.end}::date
+      ${deptClause}
     ORDER BY t.driver_id, t.trip_date, t.sort_order NULLS LAST, t.id
   `;
 

@@ -4,12 +4,18 @@ import Link from "next/link";
 import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
 import { PeriodPicker } from "@/components/period-picker";
-import { requirePermission } from "@/lib/permissions";
+import { CleanForm } from "@/components/clean-form";
+import { FilterSelect } from "@/components/filter-select";
+import { requirePermission, getUserDepartmentIds } from "@/lib/permissions";
 import { miles as fmtMiles, money, todayIso } from "@/lib/format";
 import { firstValue, type SearchParams } from "@/lib/search-params";
 import { defaultPeriod, periodLabel, periodOf, shiftPeriod } from "@/lib/period";
 import { statementPeriodTotals } from "@/lib/queries/statements";
 import { periodLoadAllocations, stateMileageByPeriod } from "@/lib/queries/stats";
+import {
+  listDepartmentOptions,
+  departmentPeriodSummaries
+} from "@/lib/queries/departments";
 
 export const metadata: Metadata = { title: "数据统计 · G&G PayOps" };
 
@@ -36,6 +42,17 @@ export default async function StatsPage({
   await requirePermission("report.read");
   const sp = await searchParams;
 
+  // Department scope: NULL = global (admins); grants narrow every stat below
+  const scopeDeptIds = await getUserDepartmentIds();
+  const departments = await listDepartmentOptions();
+  const visibleDepartments =
+    scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
+  const deptParam = firstValue(sp.dept) ?? "";
+  const chosenDept =
+    deptParam && visibleDepartments.some(d => d.id === deptParam) ? deptParam : "";
+  const effectiveDeptIds =
+    scopeDeptIds === null ? (chosenDept ? [chosenDept] : null) : chosenDept ? [chosenDept] : scopeDeptIds;
+
   const periodParam = (firstValue(sp.period) ?? "").trim();
   const period =
     /^\d{4}-\d{2}-\d{2}$/.test(periodParam) && new Date(periodParam).toString() !== "Invalid Date"
@@ -45,10 +62,15 @@ export default async function StatsPage({
   const prev = shiftPeriod(period, -1);
   const next = shiftPeriod(period, 1);
 
-  const [stateMiles, allocations, pickerTotals] = await Promise.all([
-    stateMileageByPeriod(period),
-    periodLoadAllocations(period),
-    statementPeriodTotals()
+  const [stateMiles, allocations, pickerTotals, deptSummaries] = await Promise.all([
+    stateMileageByPeriod(period, effectiveDeptIds),
+    periodLoadAllocations(period, effectiveDeptIds),
+    statementPeriodTotals(null, effectiveDeptIds),
+    // Per-department comparison strip: only meaningful when more than one
+    // department is visible (admins; multi-department accounts)
+    visibleDepartments.length > 1
+      ? departmentPeriodSummaries(period, effectiveDeptIds)
+      : Promise.resolve([])
   ]);
   const loads = allocations.rows;
   const stateMilesTotal = stateMiles.reduce((acc, r) => acc + Number(r.miles), 0);
@@ -65,23 +87,78 @@ export default async function StatsPage({
 
       <div className="trip-filter">
         <div className="flex items-center gap-2">
-          <Link href={`/dashboard/stats?period=${prev.start}`} aria-label="上一周期" className={arrowClass}>‹</Link>
+          <Link href={`/dashboard/stats?period=${prev.start}${chosenDept ? `&dept=${chosenDept}` : ""}`} aria-label="上一周期" className={arrowClass}>‹</Link>
           <PeriodPicker
             selectedStart={period.start}
             selectedLabel={periodLabel(period)}
             todayIso={todayIso()}
             totals={pickerTotals}
-            hrefBase="/dashboard/stats"
+            hrefBase={`/dashboard/stats${chosenDept ? `?dept=${chosenDept}` : ""}`}
           />
-          <Link href={`/dashboard/stats?period=${next.start}`} aria-label="下一周期" className={arrowClass}>›</Link>
+          <Link href={`/dashboard/stats?period=${next.start}${chosenDept ? `&dept=${chosenDept}` : ""}`} aria-label="下一周期" className={arrowClass}>›</Link>
+          {visibleDepartments.length > 1 && (
+            <CleanForm className="contents" action="/dashboard/stats">
+              {/* Switching department keeps the shown period */}
+              <input type="hidden" name="period" value={period.start} />
+              <FilterSelect
+                name="dept"
+                options={[
+                  { value: "", label: "全部部门" },
+                  ...visibleDepartments.map(d => ({ value: d.id, label: d.code }))
+                ]}
+                selected={chosenDept ? [chosenDept] : []}
+                placeholder="全部部门"
+                aria-label="按部门筛选"
+              />
+            </CleanForm>
+          )}
         </div>
         <div className="filter-actions">
           {period.start !== defaultWeek.start && (
-            <Link href={`/dashboard/stats?period=${defaultWeek.start}`}>回到上周</Link>
+            <Link href={`/dashboard/stats?period=${defaultWeek.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>回到上周</Link>
           )}
-          <Link href={`/dashboard/payroll?period=${period.start}`}>查看工资单</Link>
+          <Link href={`/dashboard/payroll?period=${period.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>查看工资单</Link>
         </div>
       </div>
+
+      {/* Department comparison strip (admins / multi-department accounts) */}
+      {deptSummaries.length > 0 && (
+        <section className="mt-4" aria-label="部门总览">
+          <LedgerPanel
+            label={
+              <>
+                部门总览
+                <b>{periodLabel(period)}</b>
+              </>
+            }
+          >
+            <table className="roster">
+              <thead>
+                <tr>
+                  <th>部门</th>
+                  <th className="num">在册司机</th>
+                  <th className="num">出勤司机</th>
+                  <th className="num">行程段数</th>
+                  <th className="num">里程</th>
+                  <th className="num">工资合计</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deptSummaries.map(dep => (
+                  <tr key={dep.id}>
+                    <td className="mono strong">{dep.code}</td>
+                    <td className="mono num">{dep.driver_count}</td>
+                    <td className="mono num">{dep.trip_drivers}</td>
+                    <td className="mono num">{dep.legs}</td>
+                    <td className="mono num">{fmtMiles(dep.miles)}</td>
+                    <td className="mono num strong">{money(dep.pay)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </LedgerPanel>
+        </section>
+      )}
 
       {/* Left/right on wide screens like the reference sheet, stacked below xl */}
       <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">

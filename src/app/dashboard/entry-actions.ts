@@ -4,7 +4,8 @@ import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/lib/permissions";
+import { requirePermission, getUserDepartmentIds } from "@/lib/permissions";
+import { fuelSubsidyRateForDriver } from "@/lib/queries/wage-rules";
 import { calcFuelSubsidy } from "@/lib/wage";
 import type { DriverType } from "@/lib/labels";
 import { resolveEndpointIds } from "@/lib/locations";
@@ -25,6 +26,10 @@ type ParsedRow = {
   loadNo: string;
   from: string;
   to: string;
+  /** Manually entered stop count (SMALL trucks, the 停靠点 cell) */
+  stopCount: number;
+  /** 卸货协助 flag; the statement sums x the version's unload subsidy */
+  helpedUnload: boolean;
   milesNum: number;
   payNum: number;
   notes: string;
@@ -84,6 +89,8 @@ const ROW_FIELDS = [
   "load_no",
   "from_location",
   "to_location",
+  "stop_count",
+  "helped_unload",
   "miles",
   "pay_amount",
   "notes"
@@ -268,6 +275,9 @@ export async function addTripsBatch(formData: FormData) {
         loadNo,
         from: str(formData, `${p}from_location`),
         to,
+        // 小车 stop count + unload-help flag: plain row fields, clamp hard
+        stopCount: Math.max(0, Math.min(99, Number.parseInt(str(formData, `${p}stop_count`), 10) || 0)),
+        helpedUnload: str(formData, `${p}helped_unload`) === "1",
         // Miles ledger as integers: hand-typed decimals round on save (the
         // sheet text stays untouched while typing)
         milesNum: Math.round(num0(str(formData, `${p}miles`))),
@@ -357,9 +367,11 @@ export async function addTripsBatch(formData: FormData) {
   // truck simply stores no snapshot - it is optional now.
   const snapDriverIds = [...new Set(active.map(g => groups[g].driverId))];
   const driverNameRows = await prisma.$queryRaw<
-    Array<{ id: string; full_name: string; driver_type: string }>
+    Array<{ id: string; full_name: string; driver_type: string; department_id: string | null }>
   >`
-    SELECT id::text, full_name, driver_type::text AS driver_type FROM ops.drivers
+    SELECT id::text, full_name, driver_type::text AS driver_type,
+           department_id::text AS department_id
+    FROM ops.drivers
     WHERE id IN (${Prisma.join(snapDriverIds.map(id => Prisma.sql`${id}::bigint`))})
   `;
   const driverNames = new Map(driverNameRows.map(r => [r.id, r.full_name]));
@@ -367,6 +379,19 @@ export async function addTripsBatch(formData: FormData) {
   for (const g of active) {
     if (!driverNames.has(groups[g].driverId)) {
       backWithError("missing_driver", formData, groups, g + 1);
+    }
+  }
+
+  // Department scope: a scoped account may only enter trips for its granted
+  // departments' drivers (unassigned drivers are global-only). The entry
+  // pickers are narrowed client-side; this is the server-side authority.
+  const scopeDeptIds = await getUserDepartmentIds();
+  if (scopeDeptIds !== null) {
+    for (const g of active) {
+      const dept = driverNameRows.find(r => r.id === groups[g].driverId)?.department_id ?? null;
+      if (dept === null || !scopeDeptIds.includes(dept)) {
+        redirect("/dashboard/forbidden");
+      }
     }
   }
 
@@ -393,13 +418,14 @@ export async function addTripsBatch(formData: FormData) {
     }
   }
 
-  // Owner fuel subsidy rate comes from the ACTIVE rule version server-side
-  // (the client strip is display-only; the stored snapshot is authoritative)
-  const rateRows = await prisma.$queryRaw<Array<{ rate: string }>>`
-    SELECT fuel_subsidy_rate::text AS rate FROM pay.wage_rule_versions
-    WHERE status = 'ACTIVE' ORDER BY id DESC LIMIT 1
-  `;
-  const fuelSubsidyRate = rateRows[0] ? Number(rateRows[0].rate) : 0;
+  // Owner fuel subsidy rate follows each driver's department's ACTIVE version
+  // server-side (the client strip is display-only; the stored snapshot is
+  // authoritative). With per-department wage versions there is no single
+  // ACTIVE rate anymore - resolve per submitted driver.
+  const fuelRatesByDriver = new Map<string, number>();
+  for (const driverId of snapDriverIds) {
+    fuelRatesByDriver.set(driverId, await fuelSubsidyRateForDriver(driverId));
+  }
   const snapTruckIds = [
     ...new Set(active.map(g => groups[g].truckId).filter(Boolean))
   ];
@@ -411,9 +437,10 @@ export async function addTripsBatch(formData: FormData) {
           plate_no: string | null;
           truck_type: string | null;
           capacity_note: string | null;
+          vehicle_class: string;
         }>
       >`
-        SELECT id::text, truck_code, plate_no, truck_type, capacity_note
+        SELECT id::text, truck_code, plate_no, truck_type, capacity_note, vehicle_class
         FROM ops.trucks
         WHERE id IN (${Prisma.join(snapTruckIds.map(id => Prisma.sql`${id}::bigint`))})
           AND status = 'ACTIVE'
@@ -427,7 +454,8 @@ export async function addTripsBatch(formData: FormData) {
         truck_code: t.truck_code,
         plate_no: t.plate_no,
         truck_type: t.truck_type,
-        capacity_note: t.capacity_note
+        capacity_note: t.capacity_note,
+        vehicle_class: t.vehicle_class
       })
     ])
   );
@@ -452,12 +480,14 @@ export async function addTripsBatch(formData: FormData) {
         toId: endpointIds.get(row.to) ?? "",
         operation: row.operation,
         loadNo: row.loadNo,
+        stopCount: row.stopCount,
+        helpedUnload: row.helpedUnload,
         milesNum: row.milesNum,
         payNum: Math.round(row.payNum * 100) / 100,
         subsidyNum: calcFuelSubsidy({
           driverType: driverTypes.get(groups[gi].driverId),
           miles: row.milesNum,
-          rate: fuelSubsidyRate
+          rate: fuelRatesByDriver.get(groups[gi].driverId) ?? 0
         }),
         notes: row.notes || null,
         packageId: row.packageId,
@@ -469,7 +499,8 @@ export async function addTripsBatch(formData: FormData) {
 
   const values = insertRows.map(r => Prisma.sql`
     (${r.driverId}::bigint, ${r.tripDate}::date, ${r.operation}, ${r.loadNo},
-     ${r.fromId || null}::bigint, ${r.toId || null}::bigint, ${r.milesNum}, ${r.payNum},
+     ${r.fromId || null}::bigint, ${r.toId || null}::bigint, ${r.stopCount}, ${r.helpedUnload},
+     ${r.milesNum}, ${r.payNum},
      ${r.subsidyNum}, ${r.notes}, ${r.driverName}, ${r.truckSnapshot ?? null}::jsonb,
      ${r.packageId}, ${r.packageNote})
   `);
@@ -483,7 +514,8 @@ export async function addTripsBatch(formData: FormData) {
     async tx => {
       await tx.$executeRaw`
         INSERT INTO pay.trips(driver_id, trip_date, operation, load_no,
-          from_location_id, to_location_id, miles, pay_amount, fuel_subsidy, notes,
+          from_location_id, to_location_id, stop_count, helped_unload,
+          miles, pay_amount, fuel_subsidy, notes,
           driver_name, truck_snapshot, package_id, package_note)
         VALUES ${Prisma.join(values)}
       `;

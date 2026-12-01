@@ -11,14 +11,15 @@ import { AutoSubmitDateField } from "@/components/auto-submit";
 import { FilterSelect } from "@/components/filter-select";
 import { BatchDeleteTrips } from "@/components/batch-delete";
 import { CleanForm } from "@/components/clean-form";
-import { requirePermission, getLinkedDriverId, getUserPermissions } from "@/lib/permissions";
+import { requirePermission, getLinkedDriverId, getUserPermissions, getUserDepartmentIds } from "@/lib/permissions";
 import { allValues, dateParam, firstValue, type SearchParams } from "@/lib/search-params";
 import { type OperationType } from "@/lib/labels";
 import { listOperationTypes } from "@/lib/queries/operations";
 import { listTrips } from "@/lib/queries/trips";
 import { activeDriverOptions } from "@/lib/queries/drivers";
+import { listDepartmentOptions } from "@/lib/queries/departments";
 import { activeLocationOptions } from "@/lib/queries/locations";
-import { currentWageRule } from "@/lib/queries/wage-rules";
+import { loadWageRules } from "@/lib/queries/wage-rules";
 import { TripsTable } from "./trips-table";
 
 export const metadata: Metadata = { title: "行程台账 · G&G PayOps" };
@@ -75,6 +76,26 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
   const scopedDriverId = await getLinkedDriverId();
   const canWrite = (await getUserPermissions()).has("trip.write");
 
+  // Department scope: NULL = global (admins); grants narrow everything below.
+  // Driver-linked accounts skip the department filter entirely - their single
+  // driver scope is already strictly narrower and must stay complete
+  const scopeDeptIds = await getUserDepartmentIds();
+  const departments = await listDepartmentOptions();
+  const visibleDepartments =
+    scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
+  const deptParam = firstValue(sp.dept) ?? "";
+  const chosenDept =
+    deptParam && visibleDepartments.some(d => d.id === deptParam) ? deptParam : "";
+  const effectiveDeptIds = scopedDriverId
+    ? null
+    : scopeDeptIds === null
+      ? chosenDept
+        ? [chosenDept]
+        : null
+      : chosenDept
+        ? [chosenDept]
+        : scopeDeptIds;
+
   // Sanitize driver ids from the URL (bigint identities are digits only);
   // doing this locally lets all three queries start in parallel
   const selectedIds = scopedDriverId
@@ -89,7 +110,12 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
   const operation =
     operationParam && knownCodes.has(operationParam) ? (operationParam as OperationType) : undefined;
   const hasFilter =
-    selectedIds.length > 0 || Boolean(operation) || Boolean(q) || Boolean(dateFrom) || Boolean(dateTo);
+    selectedIds.length > 0 ||
+    Boolean(operation) ||
+    Boolean(q) ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo) ||
+    Boolean(chosenDept);
   // Edit-dialog options map off the dictionary already fetched above (a
   // separate ACTIVE-only query used to scan the same table twice per view)
   const operationOptions = operations
@@ -101,20 +127,21 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
       requires_load: o.requires_load
     }));
 
-  const [drivers, trips, locations, wageRule] = await Promise.all([
-    activeDriverOptions(),
+  const [drivers, trips, locations, wageRules] = await Promise.all([
+    activeDriverOptions(effectiveDeptIds),
     listTrips({
       ...(selectedIds.length > 0 ? { driverIds: selectedIds } : {}),
       ...(operation ? { operation } : {}),
       ...(q ? { q } : {}),
       ...(dateFrom ? { dateFrom } : {}),
       ...(dateTo ? { dateTo } : {}),
+      ...(effectiveDeptIds ? { departmentIds: effectiveDeptIds } : {}),
       page,
       pageSize: PAGE_SIZE
     }),
     // Edit-dialog dictionaries (in-page client dialog, always mounted)
     activeLocationOptions(),
-    currentWageRule()
+    loadWageRules()
   ]);
   const total = trips[0]?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -127,6 +154,7 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
     if (q) params.set("q", q);
     if (dateFrom) params.set("from", dateFrom);
     if (dateTo) params.set("to", dateTo);
+    if (chosenDept) params.set("dept", chosenDept);
     const pageNo = over.page ?? 1;
     if (pageNo > 1) params.set("page", String(pageNo));
     return params;
@@ -204,6 +232,23 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
               aria-label="按司机筛选"
             />
           )}
+          {visibleDepartments.length > 1 ? (
+            <FilterSelect
+              name="dept"
+              options={[
+                { value: "", label: "全部部门" },
+                ...visibleDepartments.map(d => ({ value: d.id, label: d.code }))
+              ]}
+              selected={chosenDept ? [chosenDept] : []}
+              placeholder="全部部门"
+              triggerClassName="filter-select filter-trigger"
+              aria-label="按部门筛选"
+            />
+          ) : scopeDeptIds !== null ? (
+            <span className="inline-flex h-9.5 items-center rounded-md border border-line bg-muted/40 px-3 text-[13px] text-muted-foreground">
+              本部门（{visibleDepartments[0]?.code ?? "未分配"}）
+            </span>
+          ) : null}
           <AutoSubmitDateField
             name="from"
             defaultValue={dateFrom ?? ""}
@@ -229,7 +274,8 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
           <TripsTable
             trips={trips}
             returnTo={queryWith({ page }).toString()}
-            edit={canWrite ? { locations, operations: operationOptions, wageRule } : undefined}
+            showDepartment={scopeDeptIds === null || visibleDepartments.length > 1}
+            edit={canWrite ? { locations, operations: operationOptions, wageRules } : undefined}
             empty={
               hasFilter
                 ? "没有符合条件的行程。调整筛选条件，或点右上角「录入行程」前往首页录入。"

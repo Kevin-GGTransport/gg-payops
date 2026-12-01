@@ -67,6 +67,20 @@ export function AccountsTable({
         }
       },
       {
+        id: "departments",
+        header: "部门",
+        size: 110,
+        // Empty grant set = global visibility (the admin default)
+        cell: ({ row }) => {
+          const codes = row.original.departments.map(d => d.code);
+          return codes.length === 0 ? (
+            <span className="text-muted-foreground">全局</span>
+          ) : (
+            <span className="mono">{codes.join("、")}</span>
+          );
+        }
+      },
+      {
         id: "driver",
         header: "关联司机",
         size: 120,

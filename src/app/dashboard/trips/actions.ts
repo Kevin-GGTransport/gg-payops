@@ -4,7 +4,15 @@ import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { requirePermission, assertDriverScope, getLinkedDriverId } from "@/lib/permissions";
+import {
+  requirePermission,
+  assertDriverScope,
+  assertDepartmentScope,
+  driverDepartmentId,
+  getLinkedDriverId,
+  getUserDepartmentIds
+} from "@/lib/permissions";
+import { fuelSubsidyRateForDriver } from "@/lib/queries/wage-rules";
 import { calcFuelSubsidy } from "@/lib/wage";
 import { resolveEndpointId, resolveEndpointIds } from "@/lib/locations";
 import { syncStatements, syncStatementsInTx, type StatementRef } from "@/lib/statements";
@@ -32,23 +40,17 @@ const MAX_NEW_ROWS = 20;
 const MAX_FUEL_ROWS = 50;
 const MAX_FEE_ROWS = 20;
 
-/** Pricing context shared by every edit path: ACTIVE operation codes + the
- *  current owner fuel-subsidy rate */
+/** Pricing context shared by every edit path: ACTIVE operation codes. The
+ *  fuel-subsidy rate is per driver now (department-scoped wage versions) -
+ *  fuelSubsidyRateForDriver() resolves it at the write site. */
 async function pricingContext() {
-  const [operationRows, rateRows] = await Promise.all([
-    prisma.$queryRaw<Array<{ code: string }>>`
-      SELECT code FROM ops.operation_types WHERE status = 'ACTIVE' ORDER BY sort_order, code
-    `,
-    prisma.$queryRaw<Array<{ rate: string }>>`
-      SELECT fuel_subsidy_rate::text AS rate FROM pay.wage_rule_versions
-      WHERE status = 'ACTIVE' ORDER BY id DESC LIMIT 1
-    `
-  ]);
+  const operationRows = await prisma.$queryRaw<Array<{ code: string }>>`
+    SELECT code FROM ops.operation_types WHERE status = 'ACTIVE' ORDER BY sort_order, code
+  `;
   return {
     validOperations: new Set(operationRows.map(o => o.code)),
     /** Dictionary's first ACTIVE code - the same default the sheets open with */
-    fallbackOperation: operationRows[0]?.code ?? "",
-    fuelSubsidyRate: rateRows[0] ? Number(rateRows[0].rate) : 0
+    fallbackOperation: operationRows[0]?.code ?? ""
   };
 }
 
@@ -70,7 +72,6 @@ async function applyTripUpdate(
   /** Field-name prefix: "" for the dialog, `leg_<id>_` for inline ledger rows */
   prefix: string,
   validOperations: Set<string>,
-  fuelSubsidyRate: number,
   /** Batch callers pass a shared transaction + pre-resolved endpoints */
   options?: {
     tx?: Prisma.TransactionClient;
@@ -78,6 +79,8 @@ async function applyTripUpdate(
   }
 ): Promise<StatementRef[]> {
   const rawOperation = str(formData, `${prefix}operation`);
+  // Fuel subsidy rate follows the driver's department's ACTIVE version
+  const fuelSubsidyRate = await fuelSubsidyRateForDriver(current.driver_id);
 
   // Bare endpoint text goes through the txt: protocol (existing code matches,
   // unknown text find-or-creates an OTHER location)
@@ -100,6 +103,13 @@ async function applyTripUpdate(
   const newDate = isIsoDate(str(formData, `${prefix}trip_date`))
     ? str(formData, `${prefix}trip_date`)
     : current.trip_date;
+  // 小车 stop count + unload flag ride the same edit surface; every edit
+  // form submits them (a missing field reads as 0/false, matching entry)
+  const stopCount = Math.max(
+    0,
+    Math.min(99, Number.parseInt(str(formData, `${prefix}stop_count`), 10) || 0)
+  );
+  const helpedUnload = str(formData, `${prefix}helped_unload`) === "1";
 
   await (options?.tx ?? prisma).$executeRaw`
     UPDATE pay.trips SET
@@ -108,6 +118,8 @@ async function applyTripUpdate(
       load_no = ${str(formData, `${prefix}load_no`)},
       from_location_id = ${fromId || null}::bigint,
       to_location_id = ${toId || null}::bigint,
+      stop_count = ${stopCount},
+      helped_unload = ${helpedUnload},
       miles = ${milesNum},
       fuel_gallons = ${Math.round(num0(str(formData, `${prefix}fuel_gallons`)) * 100) / 100},
       pay_amount = ${Math.round(num0(str(formData, `${prefix}pay_amount`)) * 100) / 100},
@@ -146,12 +158,13 @@ export async function updateTrip(formData: FormData) {
   const current = await getTripById(id);
   if (!current) redirect(backTo);
   await assertDriverScope(current.driver_id);
+  await assertDepartmentScope(current.department_id);
   if (current.locked) {
     redirect(`${backTo}${backTo.includes("?") ? "&" : "?"}error=leg_locked`);
   }
 
-  const { validOperations, fuelSubsidyRate } = await pricingContext();
-  const refs = await applyTripUpdate(id, current, formData, "", validOperations, fuelSubsidyRate);
+  const { validOperations } = await pricingContext();
+  const refs = await applyTripUpdate(id, current, formData, "", validOperations);
 
   // DRAFT and VERIFIED recompute live; DONE only ever got the read-only
   // refusal above (the flag arm stays for the fuel/fee bookkeeping paths)
@@ -182,6 +195,7 @@ export async function saveStatementSheet(formData: FormData) {
   const periodRaw = str(formData, "period");
   if (!/^\d+$/.test(driverId) || !isIsoDate(periodRaw)) redirect("/dashboard/payroll");
   await assertDriverScope(driverId);
+  await assertDepartmentScope(await driverDepartmentId(driverId));
   const period = periodOf(periodRaw);
 
   // ---- Legs: only the dirty ids are written; appended rows INSERT
@@ -313,7 +327,9 @@ export async function saveStatementSheet(formData: FormData) {
     redirect(backTo);
   }
 
-  const { validOperations, fallbackOperation, fuelSubsidyRate } = await pricingContext();
+  const { validOperations, fallbackOperation } = await pricingContext();
+  // Appended legs price by this sheet's driver's department rate
+  const sheetFuelSubsidyRate = await fuelSubsidyRateForDriver(driverId);
 
   // ---- Legs: one batch read for the dirty rows + one parallel endpoint
   // resolve for the whole sheet (each dirty row used to cost a point read,
@@ -365,6 +381,10 @@ export async function saveStatementSheet(formData: FormData) {
           const tripDate = isIsoDate(rawDate) ? rawDate : today;
           const rawOperation = str(formData, `${p}operation`);
           const milesNum = Math.round(num0(str(formData, `${p}miles`)));
+          const stopCount = Math.max(
+            0,
+            Math.min(99, Number.parseInt(str(formData, `${p}stop_count`), 10) || 0)
+          );
           return {
             tripDate,
             sql: Prisma.sql`
@@ -373,10 +393,12 @@ export async function saveStatementSheet(formData: FormData) {
                ${str(formData, `${p}load_no`)},
                ${endpointIds.get(endpointToken(`${p}from_location`)) || null}::bigint,
                ${endpointIds.get(endpointToken(`${p}to_location`)) || null}::bigint,
+               ${stopCount},
+               ${str(formData, `${p}helped_unload`) === "1"},
                ${milesNum},
                ${Math.round(num0(str(formData, `${p}fuel_gallons`)) * 100) / 100},
                ${Math.round(num0(str(formData, `${p}pay_amount`)) * 100) / 100},
-               ${calcFuelSubsidy({ driverType: driver.driver_type === "OWNER" ? "OWNER" : "DRIVER", miles: milesNum, rate: fuelSubsidyRate })},
+               ${calcFuelSubsidy({ driverType: driver.driver_type === "OWNER" ? "OWNER" : "DRIVER", miles: milesNum, rate: sheetFuelSubsidyRate })},
                ${str(formData, `${p}notes`) || null},
                ${driver.full_name})
             `
@@ -391,7 +413,7 @@ export async function saveStatementSheet(formData: FormData) {
         const current = currentById.get(id);
         if (!current) continue;
         refs.push(
-          ...(await applyTripUpdate(id, current, formData, `leg_${id}_`, validOperations, fuelSubsidyRate, {
+          ...(await applyTripUpdate(id, current, formData, `leg_${id}_`, validOperations, {
             tx,
             endpointIds
           }))
@@ -402,6 +424,7 @@ export async function saveStatementSheet(formData: FormData) {
         await tx.$executeRaw`
           INSERT INTO pay.trips
             (driver_id, trip_date, operation, load_no, from_location_id, to_location_id,
+             stop_count, helped_unload,
              miles, fuel_gallons, pay_amount, fuel_subsidy, notes, driver_name)
           VALUES ${Prisma.join(newLegs.map(leg => leg.sql))}
         `;
@@ -494,6 +517,50 @@ export async function saveStatementSheet(formData: FormData) {
           AND status = 'DONE'
       `;
 
+      // ---- Day marks (LA 全勤勾选): replace semantics like the fees. Marks
+      // must land BEFORE the final sync so the attendance subsidy counts
+      // them; a DONE sheet refuses changes like the fuel section does.
+      const markDates = [...formData.entries()]
+        .filter(([key, value]) => key.startsWith("day_mark_") && value === "1")
+        .map(([key]) => key.slice("day_mark_".length))
+        .filter(date => isIsoDate(date));
+      if (statementStatus === "DONE") {
+        const existing = await tx.$queryRaw<Array<{ day_date: string }>>`
+          SELECT to_char(m.day_date, 'YYYY-MM-DD') AS day_date
+          FROM pay.statement_day_marks m
+          JOIN pay.payroll_statements s ON s.id = m.statement_id
+          WHERE s.driver_id = ${driverId}::bigint AND s.period_start = ${period.start}::date
+            AND m.full_attendance
+          ORDER BY m.day_date
+        `;
+        const submitted = new Set(markDates);
+        const unchanged =
+          existing.length === submitted.size &&
+          existing.every(m => submitted.has(m.day_date));
+        if (!unchanged) {
+          redirect(`${backTo}?error=marks_locked&period=${period.start}`);
+        }
+      }
+      await tx.$executeRaw`
+        DELETE FROM pay.statement_day_marks m
+        USING pay.payroll_statements s
+        WHERE m.statement_id = s.id
+          AND s.driver_id = ${driverId}::bigint
+          AND s.period_start = ${period.start}::date
+      `;
+      if (markDates.length > 0) {
+        await tx.$executeRaw`
+          INSERT INTO pay.statement_day_marks(statement_id, day_date, full_attendance)
+          SELECT s.id, d::date, true
+          FROM pay.payroll_statements s
+          CROSS JOIN UNNEST(${markDates}::text[]) AS d
+          WHERE s.driver_id = ${driverId}::bigint AND s.period_start = ${period.start}::date
+        `;
+      }
+      // Marks moved -> the attendance subsidy must recompute even when no leg
+      // was touched (a marks-only save has an empty refs list otherwise)
+      refs.push({ driverId, periodStart: period.start });
+
       await syncStatementsInTx(tx, refs);
     },
     { timeout: 30_000 }
@@ -506,7 +573,7 @@ export async function saveStatementSheet(formData: FormData) {
 }
 
 /** Why a day reorder was refused; the sheet maps the code to Chinese */
-export type ReorderDayErrorCode = "bad_request" | "trips_changed" | "archived";
+export type ReorderDayErrorCode = "bad_request" | "trips_changed" | "archived" | "forbidden";
 
 /**
  * Persist one day's drag order (save-on-drop, independent of the big sheet
@@ -535,6 +602,15 @@ export async function reorderDayLegs(input: {
     return { ok: false, code: "bad_request" };
   }
   await assertDriverScope(driverId);
+  // Return-value action (no redirect): out-of-department drivers refuse with
+  // a typed code the client's generic failure branch already handles
+  const scopeDeptIds = await getUserDepartmentIds();
+  if (scopeDeptIds !== null) {
+    const dept = await driverDepartmentId(driverId);
+    if (dept === null || !scopeDeptIds.includes(dept)) {
+      return { ok: false, code: "forbidden" };
+    }
+  }
 
   return prisma.$transaction(
     async tx => {
@@ -594,6 +670,7 @@ export async function deleteTrip(formData: FormData) {
   const current = await getTripById(id);
   if (!current) redirect(backTo);
   await assertDriverScope(current.driver_id);
+  await assertDepartmentScope(current.department_id);
   // Read-only archive: a frozen leg refuses the delete (reopen first)
   if (current.locked) {
     redirect(`${backTo}${backTo.includes("?") ? "&" : "?"}error=leg_locked`);
@@ -621,11 +698,18 @@ export async function deleteTripsBatch(formData: FormData) {
 
   // Affected (driver, period) pairs before the rows disappear
   const doomed = await prisma.$queryRaw<
-    Array<{ driver_id: string; trip_date: string; settle_date: string | null; locked: boolean }>
+    Array<{
+      driver_id: string;
+      trip_date: string;
+      settle_date: string | null;
+      locked: boolean;
+      department_id: string | null;
+    }>
   >`
     SELECT t.driver_id::text,
            to_char(t.trip_date, 'YYYY-MM-DD') AS trip_date,
            to_char(t.settle_date, 'YYYY-MM-DD') AS settle_date,
+           d.department_id::text AS department_id,
            EXISTS (
              SELECT 1 FROM pay.payroll_statements s
              WHERE s.driver_id = t.driver_id
@@ -637,11 +721,20 @@ export async function deleteTripsBatch(formData: FormData) {
                    @> jsonb_build_array(jsonb_build_object('id', t.id::text))
            ) AS locked
     FROM pay.trips t
+    JOIN ops.drivers d ON d.id = t.driver_id
     WHERE t.id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::bigint`))})
   `;
-  // Driver-linked accounts may only batch-delete their own legs
+  // Driver-linked accounts may only batch-delete their own legs;
+  // department-scoped accounts only their granted departments'
   const linked = await getLinkedDriverId();
   if (linked !== null && doomed.some(r => r.driver_id !== linked)) {
+    redirect("/dashboard/forbidden");
+  }
+  const batchScopeDeptIds = await getUserDepartmentIds();
+  if (
+    batchScopeDeptIds !== null &&
+    doomed.some(r => r.department_id === null || !batchScopeDeptIds.includes(r.department_id))
+  ) {
     redirect("/dashboard/forbidden");
   }
   // Read-only archive: any frozen leg refuses the whole batch
@@ -685,6 +778,7 @@ export async function settleTripsIntoPeriod(formData: FormData) {
     redirect("/dashboard/payroll");
   }
   await assertDriverScope(driverId);
+  await assertDepartmentScope(await driverDepartmentId(driverId));
   const period = periodOf(periodRaw);
 
   // The claim target must still be open (no sheet yet, DRAFT or VERIFIED)
@@ -741,6 +835,7 @@ export async function unsettleTrip(formData: FormData) {
   const current = await getTripById(id);
   if (!current || !current.settle_date) redirect(backTo);
   await assertDriverScope(current.driver_id);
+  await assertDepartmentScope(current.department_id);
   // Read-only archive: a frozen leg keeps its settlement (reopen first)
   if (current.locked) {
     redirect(`${backTo}${backTo.includes("?") ? "&" : "?"}error=leg_locked`);

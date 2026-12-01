@@ -16,12 +16,15 @@ export function TrucksTable({
   trucks,
   returnTo,
   canWrite,
+  /** Render the 部门 column (admin / multi-department accounts) */
+  showDepartment = false,
   empty
 }: {
   trucks: TruckRow[];
   returnTo: string;
   /** Convenience only - the actions re-check permissions server-side */
   canWrite: boolean;
+  showDepartment?: boolean;
   empty: string;
 }) {
   // Stable identity across client re-renders: a fresh array per render churns
@@ -34,6 +37,18 @@ export function TrucksTable({
       size: 96,
       cell: ({ row }) => <span className="mono strong">{row.original.truck_code}</span>
     },
+    ...(showDepartment
+      ? [
+          {
+            id: "department",
+            header: "部门",
+            size: 64,
+            meta: { cellClass: "mono" },
+            cell: ({ row }: { row: { original: TruckRow } }) =>
+              row.original.department_code ?? "—"
+          } satisfies ColumnDef<TruckRow, unknown>
+        ]
+      : []),
     {
       id: "plate",
       header: "车牌号",
@@ -117,7 +132,7 @@ export function TrucksTable({
         );
       }
     }
-  ], [returnTo, canWrite]);
+  ], [returnTo, canWrite, showDepartment]);
 
   const table = useRosterTable({
     data: trucks,

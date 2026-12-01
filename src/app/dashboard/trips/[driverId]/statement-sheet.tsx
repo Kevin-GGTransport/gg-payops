@@ -18,8 +18,9 @@ import { saveStatementSheet } from "../actions";
 type SheetReport = {
   /** Legs table: how many stored rows are dirty + how many appended rows carry content */
   reportLegs: (dirty: number, newRows: number) => void;
-  /** Fuel / fee editors: any change at all (content compares equal to a no-op write) */
-  touch: (section: "fuel" | "fees") => void;
+  /** Fuel / fee / day-mark editors: any change at all (content compares equal
+   *  to a no-op write) */
+  touch: (section: "fuel" | "fees" | "marks") => void;
 };
 
 const SheetDirtyContext = React.createContext<SheetReport | null>(null);
@@ -51,6 +52,7 @@ export function StatementSheetForm({
   const [newRows, setNewRows] = React.useState(0);
   const [fuelTouched, setFuelTouched] = React.useState(false);
   const [feesTouched, setFeesTouched] = React.useState(false);
+  const [marksTouched, setMarksTouched] = React.useState(false);
 
   // Stable identity so consuming editors' memo walls hold
   const report = React.useMemo<SheetReport>(
@@ -61,6 +63,7 @@ export function StatementSheetForm({
       },
       touch: section => {
         if (section === "fuel") setFuelTouched(true);
+        else if (section === "marks") setMarksTouched(true);
         else setFeesTouched(true);
       }
     }),
@@ -71,7 +74,8 @@ export function StatementSheetForm({
     legDirty > 0 ? `${legDirty} 段已修改` : null,
     newRows > 0 ? `${newRows} 行新行程` : null,
     fuelTouched ? "加油有改动" : null,
-    feesTouched ? "费用有改动" : null
+    feesTouched ? "费用有改动" : null,
+    marksTouched ? "出勤标记有改动" : null
   ].filter(Boolean);
   const hasUnsaved = unsavedParts.length > 0;
 
@@ -151,7 +155,7 @@ export function StatementSheetForm({
               {legDirty > 0 && newRows > 0 && `（${legDirty} 段 + ${newRows} 新行）`}
               {legDirty > 0 && newRows === 0 && `（${legDirty} 段）`}
               {legDirty === 0 && newRows > 0 && `（${newRows} 新行）`}
-              {legDirty === 0 && newRows === 0 && hasUnsaved && "（加油/费用）"}
+              {legDirty === 0 && newRows === 0 && hasUnsaved && "（加油/费用/出勤）"}
             </SubmitButton>
           </div>
         </div>

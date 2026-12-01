@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { departmentScopeClause } from "@/lib/queries/departments";
 
 /**
  * Fuel-by-state rollup stored inside pay.payroll_statements.fuel_detail.
@@ -64,13 +65,17 @@ export async function activeStateOptions(): Promise<Array<{ code: string; name: 
  * Drivers with an empty payload stay absent.
  */
 export async function fuelDetailByDriver(
-  periodStart: string
+  periodStart: string,
+  departmentIds?: string[] | null
 ): Promise<Record<string, FuelDetailRow[]>> {
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`);
   const rows = await prisma.$queryRaw<Array<{ driver_id: string; fuel_detail: unknown }>>`
     SELECT s.driver_id::text AS driver_id, s.fuel_detail
     FROM pay.payroll_statements s
+    JOIN ops.drivers d ON d.id = s.driver_id
     WHERE s.period_start = ${periodStart}::date
       AND s.fuel_detail <> '[]'::jsonb
+      ${deptClause}
   `;
   const map: Record<string, FuelDetailRow[]> = {};
   for (const row of rows) {
@@ -99,8 +104,8 @@ export async function statementFuelDetail(
  * one entry per driver with name and rows, ordered truck-then-state so blocks
  * read like the hand-maintained sheet.
  */
-export async function listFuelByPeriod(periodStart: string) {
-  const byDriver = await fuelDetailByDriver(periodStart);
+export async function listFuelByPeriod(periodStart: string, departmentIds?: string[] | null) {
+  const byDriver = await fuelDetailByDriver(periodStart, departmentIds);
   const driverIds = Object.keys(byDriver);
   if (driverIds.length === 0) return [];
   const names = await prisma.$queryRaw<Array<{ id: string; full_name: string }>>`

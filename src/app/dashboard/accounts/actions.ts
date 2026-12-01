@@ -11,11 +11,11 @@ import { isDuplicateKey, makeBackWithError, str } from "@/lib/action-helpers";
 
 const FIELDS = ["email", "display_name", "phone", "linked_driver_id"] as const;
 
-// Role checkboxes ride along under their own role_<id> keys
+// Role/department checkboxes ride along under their own role_<id>/dept_<id> keys
 const backWithError = makeBackWithError({
   basePath: "/dashboard/accounts",
   fields: FIELDS,
-  extraPrefixes: ["role_"]
+  extraPrefixes: ["role_", "dept_"]
 });
 
 /** Login lowercases whatever is typed; store it the same way */
@@ -37,6 +37,40 @@ async function validRoleIds(formData: FormData): Promise<Set<string>> {
     WHERE id IN (${Prisma.join([...submitted].map(id => Prisma.sql`${id}::bigint`))})
   `;
   return new Set(rows.map(r => r.id));
+}
+
+/**
+ * Whitelist the submitted department grants against the departments table.
+ * An empty set is VALID: no grant = global visibility (admins).
+ */
+async function validDepartmentIds(formData: FormData): Promise<Set<string>> {
+  const submitted = new Set(
+    [...formData.entries()]
+      .filter(([key, value]) => key.startsWith("dept_") && value === "1")
+      .map(([key]) => key.slice("dept_".length))
+      .filter(id => /^\d+$/.test(id))
+  );
+  if (submitted.size === 0) return submitted;
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT id::text FROM ops.departments
+    WHERE id IN (${Prisma.join([...submitted].map(id => Prisma.sql`${id}::bigint`))})
+  `;
+  return new Set(rows.map(r => r.id));
+}
+
+/** Replace-all write of an account's department grants (empty = global) */
+function writeDepartmentGrants(tx: Prisma.TransactionClient, userId: string, departmentIds: Set<string>) {
+  if (departmentIds.size === 0) {
+    return tx.$executeRaw`
+      DELETE FROM common.user_departments WHERE user_id = ${userId}::bigint
+    `;
+  }
+  return tx.$executeRaw`
+    INSERT INTO common.user_departments(user_id, department_id)
+    SELECT ${userId}::bigint, d.id
+    FROM ops.departments d
+    WHERE d.id IN (${Prisma.join([...departmentIds].map(id => Prisma.sql`${id}::bigint`))})
+  `;
 }
 
 function revalidateAccounts() {
@@ -64,6 +98,7 @@ export async function createAccount(formData: FormData) {
   if (password.length < 8) backWithError("short_password", formData);
   const roleIds = await validRoleIds(formData);
   if (roleIds.size === 0) backWithError("no_roles", formData);
+  const departmentIds = await validDepartmentIds(formData);
 
   const hash = await bcrypt.hash(password, 12);
 
@@ -86,6 +121,11 @@ export async function createAccount(formData: FormData) {
         FROM common.roles r
         WHERE r.id IN (${Prisma.join([...roleIds].map(id => Prisma.sql`${id}::bigint`))})
       `;
+
+      // Department grants: empty set = global visibility, nothing to write
+      if (departmentIds.size > 0) {
+        await writeDepartmentGrants(tx, newId, departmentIds);
+      }
 
       if (linkedDriverId) {
         const bound = await tx.$executeRaw`
@@ -127,6 +167,7 @@ export async function updateAccount(formData: FormData) {
   if (!displayName) backWithError("missing_name", formData);
   const roleIds = await validRoleIds(formData);
   if (roleIds.size === 0) backWithError("no_roles", formData);
+  const departmentIds = await validDepartmentIds(formData);
 
   // Self-demote guard: SUPER_ADMIN editing their own roles must keep it
   if (id === operator.id) {
@@ -163,6 +204,12 @@ export async function updateAccount(formData: FormData) {
         FROM common.roles r
         WHERE r.id IN (${Prisma.join([...roleIds].map(rid => Prisma.sql`${rid}::bigint`))})
       `;
+
+      // Department grants: replace-all (empty set = back to global visibility)
+      await tx.$executeRaw`DELETE FROM common.user_departments WHERE user_id = ${id}::bigint`;
+      if (departmentIds.size > 0) {
+        await writeDepartmentGrants(tx, id, departmentIds);
+      }
 
       // Driver rebind: free this account's old profile first, then bind the
       // new one only if it is not taken by another account

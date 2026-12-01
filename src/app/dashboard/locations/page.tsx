@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ModalShell } from "@/components/modal-shell";
 import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
-import { FormGrid, TextField, SubmitButton, FormError } from "@/components/form-fields";
+import { FormGrid, TextField, SelectField, SubmitButton, FormError } from "@/components/form-fields";
 import { FlashToast } from "@/components/flash-toast";
 import { ComboboxField } from "@/components/combobox-field";
 import { MapPicker } from "@/components/map-picker";
@@ -12,6 +12,7 @@ import { requirePermission, getUserPermissions } from "@/lib/permissions";
 import { firstValue, formField, parseCrudParams, type SearchParams } from "@/lib/search-params";
 import { LOCATION_TYPE_LABELS, type LocationType } from "@/lib/labels";
 import { listLocations, getLocationById, locationTagSuggestions, locationTypeCounts } from "@/lib/queries/locations";
+import { listDepartmentOptions } from "@/lib/queries/departments";
 import { saveLocation } from "./actions";
 import { LocationsTable } from "./locations-table";
 
@@ -47,19 +48,23 @@ export default async function LocationsPage({
     status: "状态已更新"
   });
 
-  const [locations, counts, editing, tagSuggestions] = await Promise.all([
+  const [locations, counts, editing, tagSuggestions, departments] = await Promise.all([
     listLocations({ type: typeFilter, q }),
     locationTypeCounts(),
     editId ? getLocationById(editId) : Promise.resolve(null),
-    locationTagSuggestions()
+    locationTagSuggestions(),
+    listDepartmentOptions()
   ]);
 
   const typeValue = formField(sp, "location_type", editing?.location_type);
+  const rawDepartment = formField(sp, "department_id", editing?.department_id);
   const values = {
     code: formField(sp, "code", editing?.code),
     name: formField(sp, "name", editing?.name),
     type: VALID_TYPES.includes(typeValue as LocationType) ? typeValue : "AMAZON",
     tag: formField(sp, "class_tag", editing?.class_tag ?? ""),
+    departmentId:
+      rawDepartment === "" || departments.some(d => d.id === rawDepartment) ? rawDepartment : "",
     addressLine: formField(sp, "address_line", editing?.address_line),
     city: formField(sp, "city", editing?.city),
     stateCode: formField(sp, "state_code", editing?.state_code),
@@ -153,6 +158,16 @@ export default async function LocationsPage({
                 工资规则可按标签匹配；改标签，规则计价即时跟着变
               </span>
             </div>
+            <SelectField
+              label="所属部门"
+              name="department_id"
+              defaultValue={values.departmentId}
+              options={[
+                { value: "", label: "不限定" },
+                ...departments.map(d => ({ value: d.id, label: `${d.code}${d.name !== d.code ? ` · ${d.name}` : ""}` }))
+              ]}
+              hint="设为某部门驻地后，终点为本位置的行程按该部门的工资规则计价（如 GA 基地 → SAV）"
+            />
           </FormGrid>
           {/* Map picker: search or click to pin, fills the address fields above */}
           <MapPicker

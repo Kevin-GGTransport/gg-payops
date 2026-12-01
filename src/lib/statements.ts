@@ -35,6 +35,7 @@ export async function syncStatementsInTx(tx: Prisma.TransactionClient, refs: Sta
       INSERT INTO pay.payroll_statements(
         driver_id, period_start, period_end,
         trip_days, leg_count, total_miles, total_fuel, total_pay, total_fuel_subsidy,
+        total_weekend_subsidy, total_unload_subsidy, total_attendance_subsidy,
         op_counts, trucks
       )
       SELECT
@@ -51,6 +52,34 @@ export async function syncStatementsInTx(tx: Prisma.TransactionClient, refs: Sta
         COALESCE(SUM(t.fuel_gallons), 0),
         COALESCE(SUM(t.pay_amount), 0),
         COALESCE(SUM(t.fuel_subsidy), 0),
+        -- Subsidies come from the department's default-class ACTIVE version
+        -- (day/leg-based config, vehicle-class plays no role here).
+        -- Weekend: attendance semantics - distinct REAL trip_dates inside the
+        -- period (Sat/Sun ISODOW 6/7), deferred legs excluded.
+        COALESCE(count(DISTINCT CASE WHEN EXTRACT(ISODOW FROM t.trip_date) IN (6, 7)
+                                      AND t.trip_date >= ${period.start}::date
+                                      AND t.trip_date <= ${period.end}::date
+                                     THEN t.trip_date END), 0)
+          * v.weekend_subsidy,
+        -- Unload: money semantics - the settlement window like total_pay,
+        -- so a claimed deferred leg's flag pays in its settling sheet
+        count(t.id) FILTER (WHERE t.helped_unload) * v.unload_subsidy,
+        -- Attendance: the sheet's full-attendance day marks (manual, LA) plus
+        -- the per-day-miles bonus over the version's threshold
+        COALESCE((SELECT count(*) FROM pay.statement_day_marks m
+                  JOIN pay.payroll_statements s2 ON s2.id = m.statement_id
+                  WHERE s2.driver_id = d.id
+                    AND s2.period_start = ${period.start}::date
+                    AND m.full_attendance), 0)
+          * v.attendance_subsidy
+        + COALESCE((SELECT count(*) FROM (
+             SELECT t2.trip_date FROM pay.trips t2
+             WHERE t2.driver_id = d.id
+               AND t2.trip_date >= ${period.start}::date
+               AND t2.trip_date <= ${period.end}::date
+             GROUP BY t2.trip_date
+             HAVING SUM(t2.miles) > v.daily_miles_threshold
+           ) dm), 0) * v.daily_miles_subsidy,
         COALESCE(
           (SELECT jsonb_object_agg(x.operation, x.cnt) FROM (
              SELECT t2.operation, count(*)::int AS cnt
@@ -68,8 +97,12 @@ export async function syncStatementsInTx(tx: Prisma.TransactionClient, refs: Sta
         ON t.driver_id = d.id
         AND COALESCE(t.settle_date, t.trip_date) >= ${period.start}::date
         AND COALESCE(t.settle_date, t.trip_date) <= ${period.end}::date
+      LEFT JOIN pay.wage_rule_versions v
+        ON v.status = 'ACTIVE'
+       AND COALESCE(v.department_id, 0) = COALESCE(d.department_id, 0)
+       AND COALESCE(v.vehicle_class, '') = ''
       WHERE d.id = ${driverId}::bigint
-      GROUP BY d.id
+      GROUP BY d.id, v.weekend_subsidy, v.unload_subsidy, v.attendance_subsidy, v.daily_miles_subsidy, v.daily_miles_threshold
       ON CONFLICT (driver_id, period_start) DO UPDATE SET
         trip_days = EXCLUDED.trip_days,
         leg_count = EXCLUDED.leg_count,
@@ -77,6 +110,9 @@ export async function syncStatementsInTx(tx: Prisma.TransactionClient, refs: Sta
         total_fuel = EXCLUDED.total_fuel,
         total_pay = EXCLUDED.total_pay,
         total_fuel_subsidy = EXCLUDED.total_fuel_subsidy,
+        total_weekend_subsidy = EXCLUDED.total_weekend_subsidy,
+        total_unload_subsidy = EXCLUDED.total_unload_subsidy,
+        total_attendance_subsidy = EXCLUDED.total_attendance_subsidy,
         op_counts = EXCLUDED.op_counts,
         trucks = EXCLUDED.trucks,
         updated_at = now()

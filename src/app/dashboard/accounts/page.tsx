@@ -22,6 +22,7 @@ import {
   roleOptions,
   activeDriversForLinking
 } from "@/lib/queries/accounts";
+import { listDepartmentOptions } from "@/lib/queries/departments";
 import {
   createAccount,
   updateAccount,
@@ -67,12 +68,13 @@ export default async function AccountsPage({
     pwd: "密码已重置"
   });
 
-  const [{ rows, counts }, editing, resetting, roles, drivers] = await Promise.all([
+  const [{ rows, counts }, editing, resetting, roles, drivers, departments] = await Promise.all([
     listAccounts({ q, status: statusFilter }),
     editId ? getAccountById(editId) : Promise.resolve(null),
     resetId ? getAccountById(resetId) : Promise.resolve(null),
     roleOptions(),
-    activeDriversForLinking()
+    activeDriversForLinking(),
+    listDepartmentOptions()
   ]);
 
   const editOpen = canWrite && (isNew || Boolean(editing) || Boolean(errorCode && !resetting));
@@ -94,6 +96,9 @@ export default async function AccountsPage({
   const editingRoleIds = new Set(
     roles.filter(r => editing?.roles.some(er => er.code === r.code)).map(r => r.id)
   );
+  // Department grants: dept_<id> checkboxes (empty = global visibility)
+  const refillDepts = collectPrefixedIds(sp, "dept_");
+  const editingDeptIds = new Set(editing?.departments.map(d => d.id) ?? []);
 
   const tabs = [
     { key: "all", label: "全部", count: counts.total },
@@ -199,6 +204,28 @@ export default async function AccountsPage({
                 />
               ))}
             </div>
+          </fieldset>
+          <fieldset className="mt-4 border-0 p-0">
+            <legend className="mb-2 block text-xs font-medium text-muted-foreground">
+              部门（可多选；不勾 = 全局可见）
+            </legend>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {departments.map(dept => (
+                <CheckboxField
+                  key={dept.id}
+                  label={dept.name !== dept.code ? `${dept.code} · ${dept.name}` : dept.code}
+                  name={`dept_${dept.id}`}
+                  defaultChecked={
+                    refillDepts.size > 0
+                      ? refillDepts.has(dept.id)
+                      : editingDeptIds.has(dept.id)
+                  }
+                />
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              勾选后该账号登录只能查看和管理所选部门的行程、工资单与统计；不勾选任何部门 = 全局（通常仅管理员）。
+            </p>
           </fieldset>
           <div className="mt-4">
             <ComboboxField

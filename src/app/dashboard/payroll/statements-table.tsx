@@ -24,6 +24,8 @@ export function StatementsTable({
   canVerify,
   canConfirm,
   canCopy,
+  /** Render the 部门 column (admin / multi-department accounts) */
+  showDepartment = false,
   empty
 }: {
   statements: StatementListRow[];
@@ -34,6 +36,7 @@ export function StatementsTable({
   canVerify: boolean;
   canConfirm: boolean;
   canCopy: boolean;
+  showDepartment?: boolean;
   empty: string;
 }) {
   // Stable identity across client re-renders (toasts, dialogs): a fresh array
@@ -74,6 +77,18 @@ export function StatementsTable({
       size: 76,
       cell: ({ row }) => <DriverTypeBadge type={row.original.driver_type} />
     },
+    ...(showDepartment
+      ? [
+          {
+            id: "department",
+            header: "部门",
+            size: 64,
+            meta: { cellClass: "mono" },
+            cell: ({ row }: { row: { original: StatementListRow } }) =>
+              row.original.department_code ?? "—"
+          } satisfies ColumnDef<StatementListRow, unknown>
+        ]
+      : []),
     {
       id: "trucks",
       header: "车号",
@@ -118,6 +133,20 @@ export function StatementsTable({
       meta: { cellClass: "mono num", headerClass: "num" },
       cell: ({ row }) =>
         Number(row.original.total_fuel_subsidy) > 0 ? money(row.original.total_fuel_subsidy) : "—"
+    },
+    {
+      id: "other_subsidy",
+      header: "其他补助",
+      size: 92,
+      meta: { cellClass: "mono num", headerClass: "num" },
+      // Version-config subsidies (weekend/unload/attendance) as one column
+      cell: ({ row }) => {
+        const sum =
+          Number(row.original.total_weekend_subsidy) +
+          Number(row.original.total_unload_subsidy) +
+          Number(row.original.total_attendance_subsidy);
+        return sum > 0 ? money(sum.toString()) : "—";
+      }
     },
     {
       id: "pay",
@@ -239,7 +268,7 @@ export function StatementsTable({
         );
       }
     }
-  ], [drivers, trucks, canVerify, canConfirm, canCopy]);
+  ], [drivers, trucks, canVerify, canConfirm, canCopy, showDepartment]);
 
   const table = useRosterTable({
     data: statements,

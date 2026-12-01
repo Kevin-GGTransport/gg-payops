@@ -7,9 +7,11 @@ import { requireUser } from "@/lib/auth";
 import {
   hasPermission,
   requirePermission,
-  getLinkedDriverId
+  getLinkedDriverId,
+  getUserDepartmentIds
 } from "@/lib/permissions";
 import { syncStatements, syncStatementsInTx } from "@/lib/statements";
+import { fuelSubsidyRateForDriver } from "@/lib/queries/wage-rules";
 import { str } from "@/lib/action-helpers";
 
 function revalidateStatementViews() {
@@ -32,15 +34,25 @@ export async function verifyStatement(formData: FormData) {
   if (!id) redirect("/dashboard/payroll");
 
   const rows = await prisma.$queryRaw<
-    Array<{ driver_id: string; period_start: string }>
+    Array<{ driver_id: string; period_start: string; department_id: string | null }>
   >`
-    SELECT driver_id::text, to_char(period_start, 'YYYY-MM-DD') AS period_start
-    FROM pay.payroll_statements
-    WHERE id = ${id}::bigint AND status = 'DRAFT'
+    SELECT s.driver_id::text, to_char(s.period_start, 'YYYY-MM-DD') AS period_start,
+           d.department_id::text AS department_id
+    FROM pay.payroll_statements s
+    JOIN ops.drivers d ON d.id = s.driver_id
+    WHERE s.id = ${id}::bigint AND s.status = 'DRAFT'
     LIMIT 1
   `;
   const target = rows[0];
   if (target) {
+    // Department scope: scoped accounts only verify their own departments
+    const scopeDeptIds = await getUserDepartmentIds();
+    if (
+      scopeDeptIds !== null &&
+      (target.department_id === null || !scopeDeptIds.includes(target.department_id))
+    ) {
+      redirect("/dashboard/forbidden");
+    }
     // Sync + flip in ONE transaction: the comment above guards against the
     // race, and sharing the transaction removes it entirely (a concurrent
     // flip mid-sync rolls back with the sync)
@@ -81,14 +93,28 @@ export async function confirmDriverStatement(formData: FormData) {
   if (!id) redirect("/dashboard/payroll");
 
   // Driver-scoped accounts may only confirm their own sheet (scope applies
-  // whenever the account is linked to a driver profile, whatever its roles)
+  // whenever the account is linked to a driver profile, whatever its roles);
+  // department-scoped accounts only their granted departments'
   const linked = await getLinkedDriverId();
-  if (linked !== null) {
-    const owners = await prisma.$queryRaw<Array<{ driver_id: string }>>`
-      SELECT driver_id::text FROM pay.payroll_statements
-      WHERE id = ${id}::bigint LIMIT 1
+  const scopeDeptIds = await getUserDepartmentIds();
+  if (linked !== null || scopeDeptIds !== null) {
+    const owners = await prisma.$queryRaw<
+      Array<{ driver_id: string; department_id: string | null }>
+    >`
+      SELECT s.driver_id::text, d.department_id::text AS department_id
+      FROM pay.payroll_statements s
+      JOIN ops.drivers d ON d.id = s.driver_id
+      WHERE s.id = ${id}::bigint LIMIT 1
     `;
-    if (owners[0] && owners[0].driver_id !== linked) {
+    const owner = owners[0];
+    if (owner && linked !== null && owner.driver_id !== linked) {
+      redirect("/dashboard/forbidden");
+    }
+    if (
+      owner &&
+      scopeDeptIds !== null &&
+      (owner.department_id === null || !scopeDeptIds.includes(owner.department_id))
+    ) {
       redirect("/dashboard/forbidden");
     }
   }
@@ -118,7 +144,20 @@ export async function confirmDriverStatement(formData: FormData) {
                 AND COALESCE(t.settle_date, t.trip_date) >= s.period_start
                 AND COALESCE(t.settle_date, t.trip_date) <= s.period_end
             ), '[]'::jsonb),
-            'fuel', s.fuel_detail
+            'fuel', s.fuel_detail,
+            'subsidies', jsonb_build_object(
+              'weekend', s.total_weekend_subsidy,
+              'unload', s.total_unload_subsidy,
+              'attendance', s.total_attendance_subsidy
+            ),
+            'dayMarks', COALESCE((
+              SELECT jsonb_agg(jsonb_build_object(
+                'date', to_char(m.day_date, 'YYYY-MM-DD'),
+                'fullAttendance', m.full_attendance
+              ) ORDER BY m.day_date)
+              FROM pay.statement_day_marks m
+              WHERE m.statement_id = s.id
+            ), '[]'::jsonb)
           )
         )
     WHERE s.id = ${id}::bigint AND s.status = 'VERIFIED'
@@ -152,15 +191,25 @@ export async function reopenStatement(formData: FormData) {
   }
 
   const rows = await prisma.$queryRaw<
-    Array<{ driver_id: string; period_start: string }>
+    Array<{ driver_id: string; period_start: string; department_id: string | null }>
   >`
-    SELECT driver_id::text, to_char(period_start, 'YYYY-MM-DD') AS period_start
-    FROM pay.payroll_statements
-    WHERE id = ${id}::bigint AND status = 'DONE'
+    SELECT s.driver_id::text, to_char(s.period_start, 'YYYY-MM-DD') AS period_start,
+           d.department_id::text AS department_id
+    FROM pay.payroll_statements s
+    JOIN ops.drivers d ON d.id = s.driver_id
+    WHERE s.id = ${id}::bigint AND s.status = 'DONE'
     LIMIT 1
   `;
   const target = rows[0];
   if (target) {
+    // Department scope: scoped accounts only reopen their own departments
+    const scopeDeptIds = await getUserDepartmentIds();
+    if (
+      scopeDeptIds !== null &&
+      (target.department_id === null || !scopeDeptIds.includes(target.department_id))
+    ) {
+      redirect("/dashboard/forbidden");
+    }
     await prisma.$transaction(
       async tx => {
         const flipped = await tx.$executeRaw`
@@ -227,13 +276,27 @@ export async function copyStatement(
   const targetTruckId = str(formData, "target_truck_id");
   if (!id || !targetDriverId) return { ok: false, code: "bad_request" };
 
-  // Owner fuel subsidy rate comes from the ACTIVE rule version server-side,
-  // same source as entry (the stored snapshot is authoritative)
-  const rateRows = await prisma.$queryRaw<Array<{ rate: string }>>`
-    SELECT fuel_subsidy_rate::text AS rate FROM pay.wage_rule_versions
-    WHERE status = 'ACTIVE' ORDER BY id DESC LIMIT 1
-  `;
-  const fuelSubsidyRate = rateRows[0] ? Number(rateRows[0].rate) : 0;
+  // Department scope: BOTH the source sheet's driver and the copy target must
+  // sit inside the account's grants (unassigned = global-only)
+  const scopeDeptIds = await getUserDepartmentIds();
+  if (scopeDeptIds !== null) {
+    const deptRows = await prisma.$queryRaw<
+      Array<{ department_id: string | null }>
+    >`
+      SELECT d.department_id::text AS department_id
+      FROM ops.drivers d
+      WHERE d.id = ${targetDriverId}::bigint
+         OR d.id = (SELECT driver_id FROM pay.payroll_statements WHERE id = ${id}::bigint)
+    `;
+    const allowed =
+      deptRows.length > 0 &&
+      deptRows.every(r => r.department_id !== null && scopeDeptIds.includes(r.department_id));
+    if (!allowed) return { ok: false, code: "forbidden" };
+  }
+
+  // Owner fuel subsidy rate follows the TARGET driver's department's ACTIVE
+  // version server-side, same snapshot-at-write rule as entry
+  const fuelSubsidyRate = await fuelSubsidyRateForDriver(targetDriverId);
 
   type CopyGuard = { code: CopyErrorCode };
   type CopyDone = { periodStart: string };
@@ -388,6 +451,24 @@ export async function changeStatementTruck(
   const targetTruckId = str(formData, "target_truck_id");
   const returnTo = str(formData, "return_to");
   if (!id || !targetTruckId) return { ok: false, code: "bad_request" };
+
+  // Department scope: the sheet's driver must sit inside the grants
+  const truckScopeDeptIds = await getUserDepartmentIds();
+  if (truckScopeDeptIds !== null) {
+    const deptRows = await prisma.$queryRaw<
+      Array<{ department_id: string | null }>
+    >`
+      SELECT d.department_id::text AS department_id
+      FROM pay.payroll_statements s
+      JOIN ops.drivers d ON d.id = s.driver_id
+      WHERE s.id = ${id}::bigint
+      LIMIT 1
+    `;
+    const dept = deptRows[0]?.department_id ?? null;
+    if (dept === null || !truckScopeDeptIds.includes(dept)) {
+      return { ok: false, code: "forbidden" };
+    }
+  }
 
   type Guard = { code: ChangeTruckErrorCode };
   type Done = { driverId: string; periodStart: string; periodEnd: string };

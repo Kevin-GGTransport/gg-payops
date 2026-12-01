@@ -1,16 +1,22 @@
 import { requireUser } from "@/lib/auth";
-import { getUserPermissions, getUserRoleNames } from "@/lib/permissions";
+import {
+  getUserDepartmentCodes,
+  getUserPermissions,
+  getUserRoleNames
+} from "@/lib/permissions";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  // Fresh from the DB on every request: role edits apply without re-login
-  // (JWT roles are a sign-in snapshot and only kept for compatibility)
-  const [permissions, roleNames] = await Promise.all([
+  // Fresh from the DB on every request: role edits and department grants
+  // apply without re-login (JWT roles are a sign-in snapshot and only kept
+  // for compatibility)
+  const [permissions, roleNames, departmentCodes] = await Promise.all([
     getUserPermissions(),
-    getUserRoleNames()
+    getUserRoleNames(),
+    getUserDepartmentCodes()
   ]);
 
   return (
@@ -18,6 +24,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <AppSidebar
         displayName={user.displayName}
         roleNames={roleNames}
+        departmentCodes={departmentCodes}
         permissions={[...permissions]}
       />
       <SidebarInset className="h-svh overflow-hidden">

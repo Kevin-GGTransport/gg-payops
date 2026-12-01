@@ -25,10 +25,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   missing_name: "请填写版本名。",
   bad_multiplier: "乘数必须大于 0。",
   bad_overage: "超档递增额必须 ≥ 0。",
+  bad_band: "超档带宽必须是 ≥ 1 的整数英里。",
   bad_subsidy_rate: "燃油补助费率必须 ≥ 0。",
+  bad_subsidy_amount: "补贴金额必须 ≥ 0。",
+  bad_threshold: "日里程阈值必须 ≥ 0。",
+  bad_mileage_rate: "按里程计价时里程单价必须大于 0。",
   no_tiers: "至少需要一个里程档位。",
   tiers_not_from_1: "首个档位必须从 1 英里开始。",
-  tiers_not_50_step: "首档之后档位必须是 50 的倍数且递增（50、100、150…）。",
+  tiers_not_increasing: "档位起算里程必须严格递增。",
   bad_tier_miles: "档位起算里程必须是 ≥ 1 的整数。",
   bad_tier_amount: "档位金额必须 ≥ 0。",
   bad_price_unit: "价格规则的计价类型无效。",
@@ -36,7 +40,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   bad_price_location: "价格规则的起点/终点无效。",
   bad_price_side: "价格规则的起点/终点无效。",
   bad_price_amount: "价格规则金额必须 ≥ 0。",
-  locked: "该版本生效中，不可删除；请先把其他版本设为生效。",
+  locked: "该版本生效中，不可删除；请先把同部门同车型的其他版本设为生效。",
   bad_source: "复制源版本不存在。"
 };
 
@@ -79,7 +83,7 @@ export default async function WageRulesPage({
     <>
       <PageHeader
         title="工资规则"
-        description="定价就一张规则表：适用司机 × 起点 → 终点 × 操作 × 类型（按趟/按往返/按天）× 司机价 × 车主价。任一时刻只有一个版本生效，切换后新录入的行程即按新版本计价；无命中的行程按里程档兜底。"
+        description="定价规则按「部门 × 车型」分桶管理，每桶一个生效版本：司机/车主价规则 + 里程档兜底（或小车的按里程+停靠点）+ 补贴参数。行程按司机部门与所开车辆的车型取版本，终点落在其他部门驻地时按该部门计价。"
         actions={
           canWrite && createSourceId ? (
             <Link
@@ -104,6 +108,15 @@ export default async function WageRulesPage({
                   <b className="mono text-[15px] font-bold tracking-normal text-foreground">
                     {detail.name}
                   </b>
+                  <span className="inline-flex items-center rounded-md border border-line bg-muted/40 px-2 py-0.5 font-mono text-xs font-medium">
+                    {detail.department_code ?? "默认"}
+                    {detail.department_code && (
+                      <span className="text-muted-foreground">
+                        {" · "}
+                        {detail.vehicle_class === "SMALL" ? "小车" : "大车"}
+                      </span>
+                    )}
+                  </span>
                   <span className="mono text-xs font-medium tracking-normal">
                     建于 {detail.created_on}
                   </span>

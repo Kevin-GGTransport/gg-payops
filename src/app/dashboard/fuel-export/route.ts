@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 
 import { redirect } from "next/navigation";
-import { requirePermission, getLinkedDriverId } from "@/lib/permissions";
+import { requirePermission, getLinkedDriverId, getUserDepartmentIds } from "@/lib/permissions";
 import { defaultPeriod, periodLabel, periodOf } from "@/lib/period";
 import { listFuelByPeriod } from "@/lib/queries/fuel";
 
@@ -38,7 +38,24 @@ export async function GET(request: Request) {
   const period =
     param && /^\d{4}-\d{2}-\d{2}$/.test(param) ? periodOf(param) : defaultPeriod();
 
-  const drivers = await listFuelByPeriod(period.start);
+  // Department scope: grants narrow the workbook; the payroll page's ?dept=
+  // filter narrows within the grants
+  const scopeDeptIds = await getUserDepartmentIds();
+  const deptParam = url.searchParams.get("dept") ?? "";
+  const chosenDept =
+    /^\d+$/.test(deptParam) && (scopeDeptIds === null || scopeDeptIds.includes(deptParam))
+      ? deptParam
+      : "";
+  const effectiveDeptIds =
+    scopeDeptIds === null
+      ? chosenDept
+        ? [chosenDept]
+        : null
+      : chosenDept
+        ? [chosenDept]
+        : scopeDeptIds;
+
+  const drivers = await listFuelByPeriod(period.start, effectiveDeptIds);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "G&G PayOps";

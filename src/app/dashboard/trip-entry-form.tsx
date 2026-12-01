@@ -24,7 +24,14 @@ import { ConfirmAction } from "@/components/confirm-action";
 import { SubmitButton } from "@/components/submit-button";
 import { DateField } from "@/components/date-field";
 import { LocationPicker, type LocationOption } from "@/components/location-picker";
-import { calcFuelSubsidy, calcTripWage, matchPackageRule, type WageRuleData } from "@/lib/wage";
+import {
+  calcFuelSubsidy,
+  calcTripWage,
+  matchPackageRule,
+  normVehicleClass,
+  resolveWageRule,
+  type WageRulesIndex
+} from "@/lib/wage";
 import { money, todayIso } from "@/lib/format";
 import { defaultPeriod, periodLabel, periodOf, shiftPeriod } from "@/lib/period";
 import {
@@ -51,6 +58,8 @@ type DriverOption = {
   price_as_driver: boolean;
   /** Entry pricing mode this group's 计价 dropdown follows on driver pick */
   pricing_mode: PricingMode;
+  /** The driver's department; wage-version resolution keys off it */
+  department_id: string | null;
 };
 
 type TruckOption = {
@@ -58,6 +67,8 @@ type TruckOption = {
   truck_code: string;
   plate_no: string | null;
   truck_type: string | null;
+  /** Vehicle size class; SMALL trips price by the department's SMALL version */
+  vehicle_class: string;
 };
 
 /** One dictionary operation (from /dashboard/operations) */
@@ -96,6 +107,10 @@ export type RefillRow = {
   from: string;
   to: string;
   load_no: string;
+  /** SMALL trucks' manually entered stop count */
+  stop_count?: string;
+  /** 卸货协助 flag ("1") */
+  helped_unload?: string;
   miles: string;
   pay_amount: string;
   notes: string;
@@ -120,8 +135,9 @@ type TripEntryFormProps = {
   locations: LocationOption[];
   /** Operation dictionary (ACTIVE rows); the row dropdown reads it */
   operations: OperationOption[];
-  /** The single ACTIVE wage-rule version; every row prices by it */
-  wageRule: WageRuleData | null;
+  /** Every ACTIVE wage version indexed; each row resolves its own by
+   *  driver department x vehicle class x TO-endpoint department */
+  wageRules: WageRulesIndex;
   /** USPS dictionary (ACTIVE rows); the fuel-section state dropdown reads it */
   states: StateOption[];
   /** The cover period's saved fuel rows per driver, prefilling the fuel
@@ -217,6 +233,8 @@ const SHEET_COLUMNS: ColumnDef<unknown, unknown>[] = [
   { id: "to_location", header: "终点", size: 130, minSize: 100 },
   { id: "operation", header: "操作", size: 72, minSize: 64 },
   { id: "load_no", header: "Load#", size: 90, minSize: 76 },
+  { id: "stop_count", header: "停靠点", size: 64, minSize: 56, enableResizing: false },
+  { id: "helped_unload", header: "卸货", size: 56, minSize: 50, enableResizing: false },
   { id: "miles", header: "里程 (mi)", size: 92, minSize: 80 },
   { id: "pay_amount", header: "本趟工资 ($)", size: 100, minSize: 92 },
   { id: "notes", header: "备注", size: 182, minSize: 100 },
@@ -416,7 +434,9 @@ const EntryRow = React.memo(function EntryRow({
   priceAsDriver,
   locations,
   operations,
-  wageRule,
+  wageRules,
+  driverDeptId,
+  truckClass,
   defaults,
   removable,
   dateValue,
@@ -457,8 +477,12 @@ const EntryRow = React.memo(function EntryRow({
   locations: LocationOption[];
   /** Operation dictionary; drives the dropdown and the Load# lock */
   operations: OperationOption[];
-  /** Wage-rule versions; the row's own date picks the governing one */
-  wageRule: WageRuleData | null;
+  /** Every ACTIVE wage version; the row resolves its own below */
+  wageRules: WageRulesIndex;
+  /** The group driver's department (version resolution) */
+  driverDeptId: string | null;
+  /** The group truck's normalized vehicle class (version resolution) */
+  truckClass: string | null;
   defaults?: RefillRow;
   removable: boolean;
   /** Effective date (own, else carried from the previous leg) - group-derived */
@@ -524,6 +548,8 @@ const EntryRow = React.memo(function EntryRow({
     defaults?.operation && !operationRequiresLoad(defaults.operation) ? "" : defaults?.load_no || ""
   );
   const [toValue, setToValue] = React.useState(defaults?.to || "");
+  // 小车停靠点 (MILEAGE mode): plain number cell feeding calcTripWage
+  const [stopValue, setStopValue] = React.useState(defaults?.stop_count ?? "0");
   const [milesValue, setMilesValue] = React.useState(defaults?.miles || "0");
   const [status, setStatus] = React.useState<CalcStatus>("loading");
   const [manual, setManual] = React.useState(false);
@@ -616,8 +642,15 @@ const EntryRow = React.memo(function EntryRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromValue, toValue]);
 
-  // Every row prices by the single ACTIVE rule version
-  const rule = wageRule;
+  // Every row prices by its own resolved version: driver department x truck
+  // class, overridden by the TO endpoint's department (PA 回 GA 按 GA 价)
+  const rule = React.useMemo(
+    () => resolveWageRule(wageRules, driverDeptId, truckClass, wageEndpoint(toValue)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [wageRules, driverDeptId, truckClass, toValue, locations]
+  );
+  const mileageMode = rule?.pricing_mode === "MILEAGE";
+  const showUnload = (rule?.unload_subsidy ?? 0) > 0;
   const autoPay = React.useMemo(
     () =>
       rule
@@ -629,11 +662,12 @@ const EntryRow = React.memo(function EntryRow({
             miles: Number(milesValue) || 0,
             from: wageEndpoint(fromValue),
             to: wageEndpoint(toValue),
+            stopCount: Number(stopValue) || 0,
             rule
           })
         : 0,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [driverId, driverType, priceAsDriver, operation, milesValue, fromValue, toValue, locations, rule]
+    [driverId, driverType, priceAsDriver, operation, milesValue, stopValue, fromValue, toValue, locations, rule]
   );
 
   // Package override wins over auto/manual: the strip above the sheet is the
@@ -750,6 +784,47 @@ const EntryRow = React.memo(function EntryRow({
           aria-label={`${legLabel}Load#`}
           className={`${cellInput} font-mono font-semibold`}
         />
+      </td>
+      <td className="px-1.5">
+        {mileageMode ? (
+          // 小车 per-stop pricing: the clerk types the stop count, the wage
+          // cell reprices live (miles x rate + stops x per-stop)
+          <Input
+            type="number"
+            name={`${prefix}stop_count`}
+            min={0}
+            max={99}
+            step={1}
+            value={stopValue}
+            onChange={e => {
+              setStopValue(e.target.value);
+              onDirty();
+            }}
+            aria-label={`${legLabel}停靠点数`}
+            className={`${cellInput} font-mono`}
+          />
+        ) : (
+          <span className="text-muted-foreground/40">—</span>
+        )}
+      </td>
+      <td className="px-1.5">
+        {showUnload ? (
+          // 卸货协助: uncontrolled checkbox serialized with the row; the
+          // statement multiplies by the version's unload subsidy
+          <label className="inline-flex cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              className="row-check"
+              name={`${prefix}helped_unload`}
+              value="1"
+              defaultChecked={defaults?.helped_unload === "1"}
+              onChange={onDirty}
+              aria-label={`${legLabel}卸货协助`}
+            />
+          </label>
+        ) : (
+          <span className="text-muted-foreground/40">—</span>
+        )}
       </td>
       <td className="px-1.5">
         <Input
@@ -1139,7 +1214,7 @@ const GroupSection = React.memo(function GroupSection({
   trucks,
   locations,
   operations,
-  wageRule,
+  wageRules,
   states,
   fuelByDriver,
   feesByDriver,
@@ -1165,7 +1240,7 @@ const GroupSection = React.memo(function GroupSection({
   trucks: TruckOption[];
   locations: LocationOption[];
   operations: OperationOption[];
-  wageRule: WageRuleData | null;
+  wageRules: WageRulesIndex;
   /** USPS dictionary for the fuel-section state dropdown */
   states: StateOption[];
   /** Cover-period saved fuel rows per driver (week prefill on driver pick) */
@@ -1248,6 +1323,19 @@ const GroupSection = React.memo(function GroupSection({
   const driverType = driverRecord?.driver_type;
   // Pricing identity: an owner flagged price_as_driver bills as a driver
   const priceAsDriver = driverRecord?.price_as_driver ?? false;
+  // Version resolution inputs: the driver's department + the picked truck's
+  // vehicle class (the class the wage version keys off)
+  const driverDeptId = driverRecord?.department_id ?? null;
+  const truckClass = React.useMemo(
+    () => normVehicleClass(trucks.find(t => t.id === truckId)?.vehicle_class),
+    [trucks, truckId]
+  );
+  // Group-level version (driver department x truck class, no endpoint pin):
+  // backs the package-rule suggestions; each row resolves its own version
+  const groupRule = React.useMemo(
+    () => resolveWageRule(wageRules, driverDeptId, truckClass, null),
+    [wageRules, driverDeptId, truckClass]
+  );
   // Fuel subsidy: OWNER drivers only (price_as_driver included), needs a rate
   const showSubsidy = driverType === "OWNER" && subsidyRate > 0;
 
@@ -1298,7 +1386,7 @@ const GroupSection = React.memo(function GroupSection({
   const suggestionByPkg = React.useMemo(() => {
     const map: Record<string, { amount: string; label: string } | null> = {};
     for (const plan of plans) {
-      const rule = wageRule;
+      const rule = groupRule;
       const match = rule ? matchPackageRule(plan.unit, driverId, rule.price_rules) : null;
       if (!rule || !match) {
         map[plan.id] = null;
@@ -1311,7 +1399,7 @@ const GroupSection = React.memo(function GroupSection({
       map[plan.id] = { amount: amount.toFixed(2), label: match.label ?? "" };
     }
     return map;
-  }, [plans, wageRule, driverId, driverType, priceAsDriver]);
+  }, [plans, groupRule, driverId, driverType, priceAsDriver]);
 
   /** Effective amount of a package: manual override, else rule suggestion */
   const amountOf = React.useCallback(
@@ -1767,7 +1855,9 @@ const GroupSection = React.memo(function GroupSection({
                     priceAsDriver={priceAsDriver}
                     locations={locations}
                     operations={operations}
-                    wageRule={wageRule}
+                    wageRules={wageRules}
+                    driverDeptId={driverDeptId}
+                    truckClass={truckClass}
                     defaults={slot.defaults}
                     removable={rows.length > 1}
                     dateValue={eff.dateList[i]}
@@ -1990,7 +2080,7 @@ export function TripEntryForm({
   trucks,
   locations,
   operations,
-  wageRule,
+  wageRules,
   states,
   fuelByDriver,
   feesByDriver,
@@ -2049,12 +2139,23 @@ export function TripEntryForm({
   const totalRows = Object.values(filledCounts).reduce((acc, n) => acc + n, 0);
   const totalPay = Object.values(pays).reduce((acc, v) => acc + (Number(v) || 0), 0);
 
-  // Owner fuel subsidy: live per-row miles x the ACTIVE version's rate (each
-  // leg rounded to cents, matching the server-side per-trip snapshot).
-  // Per-group rollups (pay sum + owner subsidy) in ONE memoized pass: an
-  // unrelated root render (tab switch, photo panel open, drag state) skips
-  // the O(groups x rows) rescans; a pays/miles keystroke recomputes once.
-  const subsidyRate = wageRule?.fuel_subsidy_rate ?? 0;
+  // Owner fuel subsidy: live per-row miles x the group driver's department
+  // version's rate (each leg rounded to cents, matching the server-side
+  // per-trip snapshot). Per-group rollups (pay sum + owner subsidy) in ONE
+  // memoized pass: an unrelated root render (tab switch, photo panel open,
+  // drag state) skips the O(groups x rows) rescans; a pays/miles keystroke
+  // recomputes once.
+  const rateByGroup = React.useMemo(() => {
+    const map = new Map<number, number>();
+    for (const g of groups) {
+      const driver = drivers.find(d => d.id === driverByGroup[g.id]);
+      // Rate keys off the department's default-class version - the truck
+      // class plays no role in the fuel rate
+      const rule = wageRules ? resolveWageRule(wageRules, driver?.department_id ?? null, null, null) : null;
+      map.set(g.id, rule?.fuel_subsidy_rate ?? 0);
+    }
+    return map;
+  }, [groups, driverByGroup, drivers, wageRules]);
   const groupStats = React.useMemo(() => {
     const stats = new Map<number, { paySum: number; subsidyMiles: number; subsidyAmount: number }>();
     const bucketOf = (groupId: number) => {
@@ -2068,23 +2169,23 @@ export function TripEntryForm({
     for (const [key, value] of Object.entries(pays)) {
       bucketOf(Number(key.slice(0, key.indexOf(":")))).paySum += Number(value) || 0;
     }
-    if (subsidyRate > 0) {
-      const ownerGroups = new Set(
-        groups.flatMap(g =>
-          drivers.find(d => d.id === driverByGroup[g.id])?.driver_type === "OWNER" ? [g.id] : []
-        )
-      );
-      for (const [key, value] of Object.entries(milesByRow)) {
-        const groupId = Number(key.slice(0, key.indexOf(":")));
-        if (!ownerGroups.has(groupId)) continue;
-        const milesNum = Number(value) || 0;
-        const bucket = bucketOf(groupId);
-        bucket.subsidyMiles += milesNum;
-        bucket.subsidyAmount += calcFuelSubsidy({ driverType: "OWNER", miles: milesNum, rate: subsidyRate });
-      }
+    const ownerGroups = new Set(
+      groups.flatMap(g =>
+        drivers.find(d => d.id === driverByGroup[g.id])?.driver_type === "OWNER" ? [g.id] : []
+      )
+    );
+    for (const [key, value] of Object.entries(milesByRow)) {
+      const groupId = Number(key.slice(0, key.indexOf(":")));
+      if (!ownerGroups.has(groupId)) continue;
+      const rate = rateByGroup.get(groupId) ?? 0;
+      if (!(rate > 0)) continue;
+      const milesNum = Number(value) || 0;
+      const bucket = bucketOf(groupId);
+      bucket.subsidyMiles += milesNum;
+      bucket.subsidyAmount += calcFuelSubsidy({ driverType: "OWNER", miles: milesNum, rate });
     }
     return stats;
-  }, [pays, milesByRow, groups, drivers, driverByGroup, subsidyRate]);
+  }, [pays, milesByRow, groups, drivers, driverByGroup, rateByGroup]);
   const totalSubsidy = React.useMemo(() => {
     let sum = 0;
     for (const bucket of groupStats.values()) sum += bucket.subsidyAmount;
@@ -2483,7 +2584,7 @@ export function TripEntryForm({
                   trucks={trucks}
                   locations={locations}
                   operations={operations}
-                  wageRule={wageRule}
+                  wageRules={wageRules}
                   states={states}
                   fuelByDriver={fuelByDriver}
                   feesByDriver={feesByDriver}
@@ -2499,7 +2600,7 @@ export function TripEntryForm({
                   dragging={dragging}
                   onDraggingChange={setDragging}
                   paySum={stats?.paySum ?? 0}
-                  subsidyRate={subsidyRate}
+                  subsidyRate={rateByGroup.get(group.id) ?? 0}
                   subsidyMiles={stats?.subsidyMiles ?? 0}
                   subsidyAmount={stats?.subsidyAmount ?? 0}
                 />

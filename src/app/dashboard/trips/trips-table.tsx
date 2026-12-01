@@ -20,12 +20,15 @@ export function TripsTable({
   returnTo,
   /** When set, each row gets an edit button opening the local dialog */
   edit,
+  /** Render the 部门 column (admin / multi-department accounts) */
+  showDepartment = false,
   empty
 }: {
   trips: TripRow[];
   /** Serialized filter + page params for post-action redirects */
   returnTo: string;
   edit?: TripEditDictionaries;
+  showDepartment?: boolean;
   empty: string;
 }) {
   // Local open state: clicking 编辑 opens instantly with the row's own data,
@@ -75,6 +78,18 @@ export function TripsTable({
       meta: { cellClass: "mono" },
       cell: ({ row }) => row.original.truck_code ?? "—"
     },
+    ...(showDepartment
+      ? [
+          {
+            id: "department",
+            header: "部门",
+            size: 64,
+            meta: { cellClass: "mono" },
+            cell: ({ row }: { row: { original: TripRow } }) =>
+              row.original.department_code ?? "—"
+          } satisfies ColumnDef<TripRow, unknown>
+        ]
+      : []),
     {
       id: "operation",
       header: "操作",
@@ -170,7 +185,7 @@ export function TripsTable({
           <span className="text-muted-foreground">只读</span>
         )
     }
-  ], [edit, returnTo, trips]); // identities stable across client re-renders (server payload)
+  ], [edit, returnTo, showDepartment, trips]); // identities stable across client re-renders (server payload)
 
   const table = useRosterTable({
     data: trips,

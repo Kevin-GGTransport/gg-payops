@@ -28,7 +28,8 @@ export function ReadOnlyStatement({
   deferred = [],
   fuelDetail,
   feeDetail,
-  feeTotal
+  feeTotal,
+  otherSubsidyLines = []
 }: {
   days: ReadOnlyDay[];
   /** Claimed unsettled legs paying in this period (real dates sit in older
@@ -37,6 +38,8 @@ export function ReadOnlyStatement({
   fuelDetail: FuelDetailRow[];
   feeDetail: FeeDetailRow[];
   feeTotal: number;
+  /** Version-config subsidy lines (weekend/unload/attendance), non-zero only */
+  otherSubsidyLines?: Array<{ label: string; amount: number }>;
 }) {
   // Deferred legs count toward the period's totals (that is the point of
   // the claim) but never toward attendance days
@@ -295,6 +298,51 @@ export function ReadOnlyStatement({
           </table>
         </LedgerPanel>
       </section>
+
+      {otherSubsidyLines.length > 0 && (
+        <section aria-label="其他补助" className="mt-4">
+          <LedgerPanel
+            label={
+              <>
+                其他补助
+                <b>
+                  {money(otherSubsidyLines.reduce((acc, l) => acc + l.amount, 0).toFixed(2))}
+                </b>
+              </>
+            }
+          >
+            <div className="md:hidden">
+              {otherSubsidyLines.map(line => (
+                <div
+                  key={line.label}
+                  className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-2.5 last:border-b-0"
+                >
+                  <span className="text-[13px] font-medium">{line.label}</span>
+                  <span className="font-mono text-[13px] font-semibold tabular-nums">
+                    {money(line.amount.toFixed(2))}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <table className="roster hidden md:table">
+              <thead>
+                <tr>
+                  <th>项目</th>
+                  <th className="num">金额</th>
+                </tr>
+              </thead>
+              <tbody>
+                {otherSubsidyLines.map(line => (
+                  <tr key={line.label}>
+                    <td>{line.label}</td>
+                    <td className="mono num">{money(line.amount.toFixed(2))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </LedgerPanel>
+        </section>
+      )}
 
       <section aria-label="自定义费用" className="mt-4">
         <LedgerPanel

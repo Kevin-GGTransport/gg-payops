@@ -26,6 +26,34 @@ model User {
   @@schema("common")
 }
 
+/// Regional department (SAV / PA / LA). Drivers/trucks belong to one; accounts
+/// are granted many-to-many via UserDepartment. raw-SQL access only.
+model Department {
+  id        BigInt   @id @default(autoincrement()) @db.BigInt
+  code      String   @unique @db.VarChar(16)
+  name      String   @db.VarChar(60)
+  sortOrder Int      @default(0) @map("sort_order")
+  notes     String?  @db.VarChar(255)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("departments")
+  @@schema("ops")
+}
+
+/// Account-to-department grant. No grant = global visibility (admins); any
+/// grant = the account sees and manages only those departments' data.
+/// Resolved live per request (same contract as RBAC), never from the JWT.
+model UserDepartment {
+  userId       BigInt   @map("user_id") @db.BigInt
+  departmentId BigInt   @map("department_id") @db.BigInt
+  assignedAt   DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+
+  @@id([userId, departmentId])
+  @@index([departmentId], map: "idx_user_departments_department")
+  @@map("user_departments")
+  @@schema("common")
+}
+
 enum RecordStatus {
   ACTIVE
   INACTIVE
@@ -109,6 +137,11 @@ model PayrollStatement {
   /// fuel_detail, for cell-level post-verify diffing on the detail sheet;
   /// NULL on rows verified before this column existed (raw-SQL access only)
   verifySnapshot Json?          @map("verify_snapshot")
+  /// Version-config subsidies, recomputed live in DRAFT/VERIFIED, frozen on
+  /// DONE (raw-SQL access only)
+  totalWeekendSubsidy    Decimal @default(0) @map("total_weekend_subsidy") @db.Decimal(12, 2)
+  totalUnloadSubsidy     Decimal @default(0) @map("total_unload_subsidy") @db.Decimal(12, 2)
+  totalAttendanceSubsidy Decimal @default(0) @map("total_attendance_subsidy") @db.Decimal(12, 2)
   generatedAt  DateTime        @default(now()) @map("generated_at") @db.Timestamptz(6)
   updatedAt    DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -127,6 +160,8 @@ model Driver {
   priceAsDriver    Boolean      @default(false) @map("price_as_driver")
   /// Advisory entry pricing mode: LEG / DAY / ROUND_TRIP (CHECK-constrained varchar)
   pricingMode      String       @default("LEG") @map("pricing_mode") @db.VarChar(20)
+  /// The driver's department; trips/statements inherit it via join (no snapshot)
+  departmentId     BigInt?      @map("department_id") @db.BigInt
   phone            String?      @db.VarChar(32)
   email            String?      @db.VarChar(255)
   licenseNo        String?      @map("license_no") @db.VarChar(64)
@@ -159,6 +194,9 @@ model Location {
   latitude         Decimal?     @db.Decimal(9, 6)
   longitude        Decimal?     @map("longitude") @db.Decimal(9, 6)
   isBase           Boolean      @default(false) @map("is_base")
+  /// Cross-department leg pricing: a TO endpoint here prices by this
+  /// department's ACTIVE wage version (GA base -> SAV)
+  departmentId     BigInt?      @map("department_id") @db.BigInt
   standardPayAmount Decimal     @default(0) @map("standard_pay_amount") @db.Decimal(12, 2)
   status           RecordStatus @default(ACTIVE)
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -177,6 +215,10 @@ model Truck {
   plateNo      String?      @map("plate_no") @db.VarChar(32)
   truckType    String?      @map("truck_type") @db.VarChar(64)
   capacityNote String?      @map("capacity_note") @db.VarChar(120)
+  /// Vehicle size class; SMALL trips price by the department's SMALL version
+  vehicleClass String       @default("STANDARD") @map("vehicle_class") @db.VarChar(16)
+  /// The truck's department; scopes the trucks page and the entry picker
+  departmentId BigInt?      @map("department_id") @db.BigInt
   status       RecordStatus @default(ACTIVE)
   notes        String?
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -247,6 +289,11 @@ model Trip {
   /// statement already driver-confirmed) is claimed into the open
   /// settlement period. NULL = follow trip_date (the legacy behavior).
   settleDate     DateTime?     @map("settle_date") @db.Date
+  /// Manually entered stop count (SMALL trucks; wage snapshots rate x miles
+  /// + stops x per-stop)
+  stopCount    Int           @default(0) @map("stop_count")
+  /// 卸货协助 flag; the statement sums x the version's unload subsidy
+  helpedUnload Boolean       @default(false) @map("helped_unload")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -256,23 +303,54 @@ model Trip {
   @@schema("pay")
 }
 
-/// Wage-rule version keyed by effective_from (unique); pricing inputs come
-/// from the paper spec and are edited on the /dashboard/wage-rules page.
-/// raw-SQL access only (bigint identity ids, no Prisma-client writes)
+/// Wage-rule version, one ACTIVE per (department, vehicle-class) bucket
+/// (expression unique index on COALESCE(department_id,0), COALESCE(vehicle_
+/// class,'') WHERE status='ACTIVE'). Pricing inputs come from the doc and are
+/// edited on the /dashboard/wage-rules page. raw-SQL access only.
 model WageRuleVersion {
   id                BigInt   @id @default(autoincrement()) @db.BigInt
   name              String   @db.VarChar(120)
-  effectiveFrom     DateTime @map("effective_from") @db.Date
+  /// Department slot; NULL = the legacy 默认 slot (unassigned drivers)
+  departmentId      BigInt?  @map("department_id") @db.BigInt
+  /// NULL = default/big-truck bucket; 'SMALL' = the 26ft van bucket
+  vehicleClass      String?  @map("vehicle_class") @db.VarChar(16)
   ownerMultiplier   Decimal  @default(2.00) @map("owner_multiplier") @db.Decimal(5, 2)
   bobtailMultiplier Decimal  @default(0.50) @map("bobtail_multiplier") @db.Decimal(5, 2)
   overageIncrement  Decimal  @default(30.00) @map("overage_increment") @db.Decimal(12, 2)
+  /// Beyond-top-tier increment band width in miles (doc: SAV/LA 50, PA 100)
+  overageBandMiles  Int      @default(50) @map("overage_band_miles")
+  /// TIER = mileage bands; MILEAGE = miles x per_mile_rate + stops x per_stop
+  pricingMode       String   @default("TIER") @map("pricing_mode") @db.VarChar(16)
+  perMileRate       Decimal? @map("per_mile_rate") @db.Decimal(8, 3)
+  perStopAmount     Decimal? @map("per_stop_amount") @db.Decimal(12, 2)
+  /// Version-config subsidies (0 = off); weekend/attendance are day-based,
+  /// unload is per-leg
+  weekendSubsidy    Decimal  @default(0) @map("weekend_subsidy") @db.Decimal(12, 2)
+  unloadSubsidy     Decimal  @default(0) @map("unload_subsidy") @db.Decimal(12, 2)
+  attendanceSubsidy Decimal  @default(0) @map("attendance_subsidy") @db.Decimal(12, 2)
+  dailyMilesSubsidy Decimal  @default(0) @map("daily_miles_subsidy") @db.Decimal(12, 2)
+  dailyMilesThreshold Decimal @default(50) @map("daily_miles_threshold") @db.Decimal(10, 2)
   status            String   @default("ACTIVE") @db.VarChar(16)
   notes             String?  @db.VarChar(255)
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  @@unique([effectiveFrom], map: "uq_wage_rule_effective")
   @@map("wage_rule_versions")
+  @@schema("pay")
+}
+
+/// Per-day marks on a payroll sheet (LA 全勤勾选); written with the sheet
+/// save, frozen with the DONE snapshot. raw-SQL access only.
+model StatementDayMark {
+  id             BigInt   @id @default(autoincrement()) @db.BigInt
+  statementId    BigInt   @map("statement_id") @db.BigInt
+  dayDate        DateTime @map("day_date") @db.Date
+  fullAttendance Boolean  @default(false) @map("full_attendance")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([statementId, dayDate], map: "uq_day_marks_statement_day")
+  @@index([statementId], map: "idx_day_marks_statement")
+  @@map("statement_day_marks")
   @@schema("pay")
 }
 

@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { departmentScopeClause } from "@/lib/queries/departments";
 
 /**
  * Custom per-period fees stored inside pay.payroll_statements.custom_fees.
@@ -60,13 +62,16 @@ export function feesTotal(rows: FeeDetailRow[]): number {
  * Drivers with an empty payload stay absent.
  */
 export async function customFeesByDriver(
-  periodStart: string
+  periodStart: string,
+  departmentIds?: string[] | null
 ): Promise<Record<string, FeeDetailRow[]>> {
   const rows = await prisma.$queryRaw<Array<{ driver_id: string; custom_fees: unknown }>>`
     SELECT s.driver_id::text AS driver_id, s.custom_fees
     FROM pay.payroll_statements s
+    JOIN ops.drivers d ON d.id = s.driver_id
     WHERE s.period_start = ${periodStart}::date
       AND s.custom_fees <> '[]'::jsonb
+      ${departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`)}
   `;
   const map: Record<string, FeeDetailRow[]> = {};
   for (const row of rows) {

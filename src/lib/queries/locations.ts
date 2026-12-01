@@ -15,6 +15,8 @@ export type LocationRow = {
   latitude: string | null;
   longitude: string | null;
   class_tag: string | null;
+  /** Cross-department leg pricing (TO endpoint pins this department) */
+  department_id: string | null;
   status: RecordStatus;
 };
 
@@ -31,7 +33,7 @@ export async function listLocations(filter: { type: LocationType | "all"; q: str
     SELECT l.id::text, l.code, l.name, l.location_type::text AS location_type,
            l.address_line, l.city, l.state_code, l.postal_code,
            l.latitude::text AS latitude, l.longitude::text AS longitude,
-           l.class_tag, l.status::text AS status
+           l.class_tag, l.department_id::text AS department_id, l.status::text AS status
     FROM ops.locations l
     WHERE 1 = 1 ${typeClause} ${qClause}
     ORDER BY l.status = 'ACTIVE' DESC, l.location_type, l.code
@@ -43,7 +45,7 @@ export async function getLocationById(id: string) {
     SELECT l.id::text, l.code, l.name, l.location_type::text AS location_type,
            l.address_line, l.city, l.state_code, l.postal_code,
            l.latitude::text AS latitude, l.longitude::text AS longitude,
-           l.class_tag, l.status::text AS status
+           l.class_tag, l.department_id::text AS department_id, l.status::text AS status
     FROM ops.locations l WHERE l.id = ${id}::bigint LIMIT 1
   `;
   return rows[0] ?? null;
@@ -79,18 +81,22 @@ export async function activeLocationOptions() {
       state_code: string | null;
       postal_code: string | null;
       class_tag: string | null;
+      /** Cross-department leg pricing: a TO endpoint here prices by this dept */
+      department_id: string | null;
     }>
   >`
     SELECT id::text, code, name, location_type::text AS location_type,
-           address_line, city, state_code, postal_code, class_tag
+           address_line, city, state_code, postal_code, class_tag,
+           department_id::text AS department_id
     FROM ops.locations
     WHERE status = 'ACTIVE'
     ORDER BY CASE location_type WHEN 'BASE' THEN 1 WHEN 'AMAZON' THEN 2 ELSE 3 END, code
   `;
-  return rows.map(({ location_type, address_line, city, state_code, postal_code, class_tag, ...rest }) => ({
+  return rows.map(({ location_type, address_line, city, state_code, postal_code, class_tag, department_id, ...rest }) => ({
     ...rest,
     postal_code,
     class_tag,
+    department_id,
     location_type: location_type as LocationType,
     address: fullAddress({ address_line, city, state_code, postal_code }) || null
   }));

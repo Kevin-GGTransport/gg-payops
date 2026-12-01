@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { RecordStatus } from "@/lib/labels";
+import { departmentScopeClause } from "@/lib/queries/departments";
 
 export type TruckRow = {
   id: string;
@@ -8,6 +9,11 @@ export type TruckRow = {
   plate_no: string | null;
   truck_type: string | null;
   capacity_note: string | null;
+  /** Vehicle size class; SMALL trips price by the department's SMALL version */
+  vehicle_class: string;
+  /** The truck's department (scopes the trucks page and the entry picker) */
+  department_id: string | null;
+  department_code: string | null;
   status: RecordStatus;
   notes: string | null;
   /** Current open ownership row id; null = 归属未登记 */
@@ -37,6 +43,8 @@ export type OdometerRow = {
 
 const TRUCK_SELECT = Prisma.sql`
   SELECT t.id::text, t.truck_code, t.plate_no, t.truck_type, t.capacity_note,
+         t.vehicle_class,
+         t.department_id::text AS department_id, dep.code AS department_code,
          t.status::text AS status, t.notes,
          o.id::text AS ownership_id,
          o.owner_driver_id::text AS owner_id,
@@ -44,6 +52,7 @@ const TRUCK_SELECT = Prisma.sql`
          r.odometer::text AS odometer,
          to_char(r.reading_date, 'MM-DD') AS odometer_date
   FROM ops.trucks t
+  LEFT JOIN ops.departments dep ON dep.id = t.department_id
   LEFT JOIN ops.truck_ownerships o ON o.truck_id = t.id AND o.valid_to IS NULL
   LEFT JOIN ops.drivers d ON d.id = o.owner_driver_id
   LEFT JOIN LATERAL (
@@ -58,6 +67,8 @@ const TRUCK_SELECT = Prisma.sql`
 export async function listTrucks(filter: {
   own: "all" | "company" | "owner";
   q: string;
+  /** NULL = global (no clause); non-empty = only those departments */
+  departmentIds?: string[] | null;
 }) {
   // 公司自有 = 有归属行且无车主；车主 = 有归属行且有车主；未登记的只在「全部」出现
   const ownClause =
@@ -70,10 +81,11 @@ export async function listTrucks(filter: {
   const qClause = filter.q
     ? Prisma.sql` AND (t.truck_code ILIKE ${qPattern} OR t.plate_no ILIKE ${qPattern} OR t.truck_type ILIKE ${qPattern} OR d.full_name ILIKE ${qPattern})`
     : Prisma.sql``;
+  const deptClause = departmentScopeClause(filter.departmentIds ?? null, Prisma.sql`t.department_id`);
 
   return prisma.$queryRaw<TruckRow[]>`
     ${TRUCK_SELECT}
-    WHERE 1 = 1 ${ownClause} ${qClause}
+    WHERE 1 = 1 ${ownClause} ${qClause} ${deptClause}
     ORDER BY t.status = 'ACTIVE' DESC, t.truck_code
   `;
 }
@@ -85,7 +97,8 @@ export async function getTruckById(id: string) {
   return rows[0] ?? null;
 }
 
-export async function truckOwnershipCounts() {
+export async function truckOwnershipCounts(departmentIds?: string[] | null) {
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`t.department_id`);
   const rows = await prisma.$queryRaw<
     { total: bigint; company: bigint; owner: bigint }[]
   >`
@@ -94,6 +107,7 @@ export async function truckOwnershipCounts() {
            count(*) FILTER (WHERE o.owner_driver_id IS NOT NULL) AS owner
     FROM ops.trucks t
     LEFT JOIN ops.truck_ownerships o ON o.truck_id = t.id AND o.valid_to IS NULL
+    WHERE 1 = 1 ${deptClause}
   `;
   return {
     total: Number(rows[0]?.total ?? 0),
@@ -136,14 +150,22 @@ export async function activeOwnerOptions() {
   `;
 }
 
-/** Trip-entry truck picker options: active trucks */
-export async function activeTruckOptions() {
+/** Trip-entry truck picker options: active trucks, scoped to the departments */
+export async function activeTruckOptions(departmentIds?: string[] | null) {
+  const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`department_id`);
   return prisma.$queryRaw<
-    { id: string; truck_code: string; plate_no: string | null; truck_type: string | null }[]
+    {
+      id: string;
+      truck_code: string;
+      plate_no: string | null;
+      truck_type: string | null;
+      /** Vehicle size class; SMALL trips price by the department's SMALL version */
+      vehicle_class: string;
+    }[]
   >`
-    SELECT id::text, truck_code, plate_no, truck_type
+    SELECT id::text, truck_code, plate_no, truck_type, vehicle_class
     FROM ops.trucks
-    WHERE status = 'ACTIVE'
+    WHERE status = 'ACTIVE' ${deptClause}
     ORDER BY truck_code
   `;
 }

@@ -18,6 +18,8 @@ export type LocationOption = {
   postal_code: string | null;
   /** Free-form class tag; wage price rules can match endpoints by tag */
   class_tag: string | null;
+  /** The location's department; a TO endpoint here prices by that department's wage version */
+  department_id: string | null;
 };
 
 /** Max length of a hand-typed location text (kept short so it fits locations.code) */

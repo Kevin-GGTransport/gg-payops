@@ -20,7 +20,13 @@ import { LocationPicker, type LocationOption } from "@/components/location-picke
 import { RosterTable, useRosterTable } from "@/components/roster-table";
 import { fuel as fmtFuel, miles as fmtMiles, money } from "@/lib/format";
 import { isRedirectError } from "@/lib/action-result";
-import { calcFuelSubsidy, calcTripWage, type WageRuleData } from "@/lib/wage";
+import {
+  calcFuelSubsidy,
+  calcTripWage,
+  normVehicleClass,
+  resolveWageRule,
+  type WageRulesIndex
+} from "@/lib/wage";
 import type { OperationType } from "@/lib/labels";
 import type { OperationOption } from "../trip-entry-form";
 import type { DriverPeriodTripRow } from "@/lib/queries/trips";
@@ -46,7 +52,7 @@ type DayGroup = {
 export type TripEditDictionaries = {
   locations: LocationOption[];
   operations: OperationOption[];
-  wageRule: WageRuleData | null;
+  wageRules: WageRulesIndex;
 };
 
 /** Sheet-cell field style: h-8 sizing plus the ledger field look — black rule
@@ -77,6 +83,8 @@ const SHEET_COLUMNS: ColumnDef<unknown, unknown>[] = [
   { id: "to", header: "终点", size: 138 },
   { id: "operation", header: "操作", size: 92 },
   { id: "load", header: "Load#", size: 108 },
+  { id: "stop_count", header: "停靠点", size: 64, enableResizing: false },
+  { id: "helped_unload", header: "卸货", size: 56, enableResizing: false },
   { id: "miles", header: "Miles", size: 86 },
   { id: "fuel", header: "加油(gal)", size: 86 },
   { id: "subsidy", header: "燃油补助", size: 86 },
@@ -135,7 +143,8 @@ const EditableLegRow = React.memo(function EditableLegRow({
   leg,
   locations,
   operations,
-  wageRule,
+  wageRules,
+  driverDeptId,
   returnTo,
   paySpan,
   payFolded,
@@ -154,7 +163,9 @@ const EditableLegRow = React.memo(function EditableLegRow({
   leg: DriverPeriodTripRow;
   locations: LocationOption[];
   operations: OperationOption[];
-  wageRule: WageRuleData | null;
+  wageRules: WageRulesIndex;
+  /** The sheet driver's department (version resolution) */
+  driverDeptId: string | null;
   /** Full path the per-row delete redirects back to */
   returnTo: string;
   /** Carrier: how many rows its pay cell merges over + folded member legs */
@@ -212,6 +223,8 @@ const EditableLegRow = React.memo(function EditableLegRow({
     endpointInitial(leg.to_location_id, leg.to_code)
   );
   const [milesValue, setMilesValue] = React.useState(leg.miles || "0");
+  // 小车 per-stop pricing: the stored count opens as the value
+  const [stopValue, setStopValue] = React.useState(String(leg.stop_count ?? 0));
   const [fuelValue, setFuelValue] = React.useState(leg.fuel_gallons ?? "");
   const [status, setStatus] = React.useState<CalcStatus>("loading");
   const [manual, setManual] = React.useState(false);
@@ -259,8 +272,16 @@ const EditableLegRow = React.memo(function EditableLegRow({
   const wageEndpoint = (value: string) =>
     locations.find(l => `loc:${l.id}` === value) ?? null;
 
-  // Every trip prices by the single ACTIVE rule version
-  const rule = wageRule;
+  // Every trip prices by its own resolved version: the sheet driver's
+  // department x the leg truck's class, overridden by the TO endpoint's dept
+  const rule = React.useMemo(
+    () =>
+      resolveWageRule(wageRules, driverDeptId, normVehicleClass(leg.vehicle_class), wageEndpoint(toValue)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wageEndpoint closes over the stable locations prop
+    [wageRules, driverDeptId, leg.vehicle_class, toValue]
+  );
+  const mileageMode = rule?.pricing_mode === "MILEAGE";
+  const showUnload = (rule?.unload_subsidy ?? 0) > 0;
   const autoPay = React.useMemo(
     () =>
       rule
@@ -272,11 +293,12 @@ const EditableLegRow = React.memo(function EditableLegRow({
             miles: Number(milesValue) || 0,
             from: wageEndpoint(fromValue),
             to: wageEndpoint(toValue),
+            stopCount: Number(stopValue) || 0,
             rule
           })
         : 0,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wageEndpoint closes over the stable locations prop
-    [operation, milesValue, fromValue, toValue, rule]
+    [operation, milesValue, stopValue, fromValue, toValue, rule]
   );
 
   // Package legs: the carrier holds the whole amount (its note was set at
@@ -408,6 +430,45 @@ const EditableLegRow = React.memo(function EditableLegRow({
           aria-label={`${legLabel}Load#`}
           className={`${redIf("load_no", cellInputRed, cellInput)} font-mono font-semibold`}
         />
+      </td>
+      <td className="px-1.5">
+        {mileageMode ? (
+          <Input
+            type="number"
+            name={`${prefix}stop_count`}
+            min={0}
+            max={99}
+            step={1}
+            value={stopValue}
+            onChange={e => {
+              setStopValue(e.target.value);
+              onDirty(leg.id);
+            }}
+            aria-label={`${legLabel}停靠点数`}
+            className={`${redIf("stop_count", cellInputRed, cellInput)} font-mono`}
+          />
+        ) : (
+          // The stored count must still submit on save (a plain edit elsewhere
+          // must not zero a van leg's stops)
+          <input type="hidden" name={`${prefix}stop_count`} value={leg.stop_count ?? 0} />
+        )}
+      </td>
+      <td className="px-1.5 text-center">
+        {showUnload ? (
+          <label className="inline-flex cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              className="row-check"
+              name={`${prefix}helped_unload`}
+              value="1"
+              defaultChecked={leg.helped_unload}
+              onChange={() => onDirty(leg.id)}
+              aria-label={`${legLabel}卸货协助`}
+            />
+          </label>
+        ) : (
+          <input type="hidden" name={`${prefix}helped_unload`} value={leg.helped_unload ? "1" : "0"} />
+        )}
       </td>
       <td className="px-1.5">
         <Input
@@ -546,6 +607,8 @@ export type NewLegContext = {
   driverId: string;
   driverType: "DRIVER" | "OWNER";
   priceAsDriver: boolean;
+  /** The driver's department (wage-version resolution) */
+  driverDeptId: string | null;
   /** Date a fresh row opens with (business today inside the period) */
   defaultDate: string;
 };
@@ -563,7 +626,7 @@ const NewLegRow = React.memo(function NewLegRow({
   ctx,
   locations,
   operations,
-  wageRule,
+  wageRules,
   onRemove,
   onTouched
 }: {
@@ -573,7 +636,7 @@ const NewLegRow = React.memo(function NewLegRow({
   ctx: NewLegContext;
   locations: LocationOption[];
   operations: OperationOption[];
-  wageRule: WageRuleData | null;
+  wageRules: WageRulesIndex;
   onRemove: (slotId: number) => void;
   /** Any edit reports the row as carried (gates the save button) */
   onTouched: (slotId: number) => void;
@@ -594,6 +657,7 @@ const NewLegRow = React.memo(function NewLegRow({
   const [fromValue, setFromValue] = React.useState("");
   const [toValue, setToValue] = React.useState("");
   const [milesValue, setMilesValue] = React.useState("0");
+  const [stopValue, setStopValue] = React.useState("0");
   const [fuelValue, setFuelValue] = React.useState("");
   const [status, setStatus] = React.useState<CalcStatus>("loading");
   const [manual, setManual] = React.useState(false);
@@ -632,7 +696,15 @@ const NewLegRow = React.memo(function NewLegRow({
   const wageEndpoint = (value: string) =>
     locations.find(l => `loc:${l.id}` === value) ?? null;
 
-  const rule = wageRule;
+  // New legs price by the driver's department default-class version (no
+  // truck pick exists yet), overridden by the TO endpoint's department
+  const rule = React.useMemo(
+    () => resolveWageRule(wageRules, ctx.driverDeptId, null, wageEndpoint(toValue)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wageEndpoint closes over the stable locations prop
+    [wageRules, ctx.driverDeptId, toValue]
+  );
+  const mileageMode = rule?.pricing_mode === "MILEAGE";
+  const showUnload = (rule?.unload_subsidy ?? 0) > 0;
   const autoPay = React.useMemo(
     () =>
       rule
@@ -644,11 +716,12 @@ const NewLegRow = React.memo(function NewLegRow({
             miles: Number(milesValue) || 0,
             from: wageEndpoint(fromValue),
             to: wageEndpoint(toValue),
+            stopCount: Number(stopValue) || 0,
             rule
           })
         : 0,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wageEndpoint closes over the stable locations prop
-    [operation, milesValue, fromValue, toValue, rule]
+    [operation, milesValue, stopValue, fromValue, toValue, rule]
   );
 
   const subsidyRate = rule?.fuel_subsidy_rate ?? 0;
@@ -745,6 +818,42 @@ const NewLegRow = React.memo(function NewLegRow({
           aria-label={`${legLabel}Load#`}
           className={`${cellInput} font-mono font-semibold`}
         />
+      </td>
+      <td className="px-1.5">
+        {mileageMode ? (
+          <Input
+            type="number"
+            name={`${prefix}stop_count`}
+            min={0}
+            max={99}
+            step={1}
+            value={stopValue}
+            onChange={e => {
+              setStopValue(e.target.value);
+              onTouched(slotId);
+            }}
+            aria-label={`${legLabel}停靠点数`}
+            className={`${cellInput} font-mono`}
+          />
+        ) : (
+          <span className="text-muted-foreground/40">—</span>
+        )}
+      </td>
+      <td className="px-1.5 text-center">
+        {showUnload ? (
+          <label className="inline-flex cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              className="row-check"
+              name={`${prefix}helped_unload`}
+              value="1"
+              onChange={() => onTouched(slotId)}
+              aria-label={`${legLabel}卸货协助`}
+            />
+          </label>
+        ) : (
+          <span className="text-muted-foreground/40">—</span>
+        )}
       </td>
       <td className="px-1.5">
         <Input
@@ -927,7 +1036,15 @@ export function PayrollLegsTable({
   deferred = [],
   /** The target statement itself is driver-confirmed: the deferred legs sit
    *  in its frozen snapshot, so the release action hides (server refuses) */
-  deferredLocked = false
+  deferredLocked = false,
+  /** The version pays an attendance subsidy: each day band renders a 全勤
+   *  checkbox (serialized as day_mark_<date>, replace-all on save) */
+  attendanceEnabled = false,
+  /** Days currently marked full-attendance (server truth for defaultChecked) */
+  attendanceMarks = [],
+  /** Sheet save is available (trip.write account): otherwise the checkbox
+   *  renders disabled - the server refuses mark changes from read-only users */
+  attendanceEditable = false
 }: {
   days: DayGroup[];
   /** Where the per-row delete redirects back to (full path with ?period=) */
@@ -938,6 +1055,9 @@ export function PayrollLegsTable({
   changes?: { changedFieldsByLeg: Record<string, string[]>; addedLegIds: string[] };
   deferred?: DriverPeriodTripRow[];
   deferredLocked?: boolean;
+  attendanceEnabled?: boolean;
+  attendanceMarks?: string[];
+  attendanceEditable?: boolean;
 }) {
   // Live per-leg numbers (initial = stored), recomputed subtotals read these
   const [live, setLive] = React.useState<Record<string, LegValues>>(() =>
@@ -1165,7 +1285,8 @@ export function PayrollLegsTable({
                 leg={leg}
                 locations={edit.locations}
                 operations={edit.operations}
-                wageRule={edit.wageRule}
+                wageRules={edit.wageRules}
+                driverDeptId={newLegCtx.driverDeptId}
                 returnTo={returnTo}
                 paySpan={spans.get(leg.id)}
                 payFolded={folded.has(leg.id)}
@@ -1189,12 +1310,27 @@ export function PayrollLegsTable({
                 <tr key={`sub-${day.date}`} className="matrix-sub">
                   <td colSpan={6}>
                     小计 · {day.date.slice(5).replace("-", "/")} 周{dowOf(day.date)}
+                    {attendanceEnabled && (
+                      <label className="ml-3 inline-flex items-center gap-1.5 text-[11px] font-normal tracking-normal text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          className="row-check"
+                          name={`day_mark_${day.date}`}
+                          value="1"
+                          defaultChecked={attendanceMarks.includes(day.date)}
+                          disabled={!attendanceEditable}
+                          onChange={() => sheet?.touch("marks")}
+                          aria-label={`${day.date} 全勤`}
+                        />
+                        全勤
+                      </label>
+                    )}
                   </td>
                   <td>{fmtMiles(t.miles.toString())}</td>
                   <td>{fmtFuel(t.fuel.toString())}</td>
                   <td>{t.subsidy > 0 ? money(t.subsidy.toString()) : "—"}</td>
                   <td>{money(t.pay.toString())}</td>
-                  <td colSpan={2} />
+                  <td colSpan={4} />
                 </tr>
               );
             })()
@@ -1206,7 +1342,7 @@ export function PayrollLegsTable({
               <td>{fmtFuel(week.fuel.toString())}</td>
               <td>{week.subsidy > 0 ? money(week.subsidy.toString()) : "—"}</td>
               <td>{money(week.pay.toString())}</td>
-              <td colSpan={2} />
+              <td colSpan={4} />
             </tr>
           )}
           {deferred.length > 0 &&
@@ -1264,7 +1400,7 @@ export function PayrollLegsTable({
                     <td>{fmtFuel(t.fuel.toString())}</td>
                     <td>{t.subsidy > 0 ? money(t.subsidy.toString()) : "—"}</td>
                     <td>{money(t.pay.toString())}</td>
-                    <td colSpan={2} />
+                    <td colSpan={4} />
                   </tr>
                 </>
               );
@@ -1286,7 +1422,7 @@ export function PayrollLegsTable({
                   ctx={newLegCtx}
                   locations={edit.locations}
                   operations={edit.operations}
-                  wageRule={edit.wageRule}
+                  wageRules={edit.wageRules}
                   onRemove={removeNewRow}
                   onTouched={touchNewRow}
                 />

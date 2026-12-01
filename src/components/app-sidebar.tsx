@@ -99,11 +99,14 @@ function useIsActive() {
 export function AppSidebar({
   displayName,
   roleNames = [],
+  departmentCodes = [],
   permissions = []
 }: {
   displayName: string;
   /** Live role names from the DB (the JWT snapshot went stale on role edits) */
   roleNames?: string[];
+  /** Live department grant codes; empty = global visibility (admins) */
+  departmentCodes?: string[];
   /** Live permission codes; nav items outside this set stay hidden */
   permissions?: string[];
 }) {
@@ -215,6 +218,11 @@ export function AppSidebar({
             </p>
             <p className="m-0 mt-0.5 text-[11px] text-slate-400">
               {roleNames.join(" / ") || "未分配角色"}
+              {departmentCodes.length > 0 && (
+                <span className="ml-1.5 rounded-sm bg-white/10 px-1 py-px font-mono text-[10px] text-amber-200/90">
+                  {departmentCodes.join("、")}
+                </span>
+              )}
             </p>
           </div>
           <ChangePasswordButton />
