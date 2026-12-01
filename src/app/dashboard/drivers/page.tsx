@@ -25,7 +25,12 @@ export const metadata: Metadata = { title: "司机管理 · G&G PayOps" };
 
 const ERROR_MESSAGES: Record<string, string> = {
   missing_name: "请填写姓名。",
-  missing_type: "请选择人员类型：司机或车主。"
+  missing_type: "请选择人员类型：司机或车主。",
+  delete_only_inactive: "只有停用的司机档案可删除；请先停用再删除。",
+  delete_has_trips: "该司机名下有行程记录，不可删除（工资历史挂在行程上）。",
+  delete_has_statements: "该司机名下有工资单，不可删除。",
+  delete_has_ownerships: "该司机名下有车辆归属记录，不可删除。",
+  delete_has_account: "该司机档案已关联登录账号，不可删除；请先解除关联。"
 };
 
 export default async function DriversPage({
@@ -54,7 +59,8 @@ export default async function DriversPage({
   const q = (firstValue(sp.q) ?? "").trim();
   const { editId, errorCode, isNew, savedMessage } = parseCrudParams(sp, {
     "1": "司机已保存",
-    status: "状态已更新"
+    status: "状态已更新",
+    deleted: "司机已删除"
   });
 
   const filterQuery = new URLSearchParams();

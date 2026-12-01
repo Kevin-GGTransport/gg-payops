@@ -104,3 +104,59 @@ export async function setDriverStatus(formData: FormData) {
     revalidatePaths: ["/dashboard"]
   });
 }
+
+/**
+ * Delete one driver profile. The guard set is strict by design: only an
+ * INACTIVE row with zero business references (trips, statements, truck
+ * ownerships, linked account) may go - wage history is anchored on
+ * driver_id and must never lose its owner. Referencing rows refuse with a
+ * friendly error instead of the FK's raw 500.
+ */
+export async function deleteDriver(formData: FormData) {
+  await requirePermission("driver.write");
+
+  const id = str(formData, "id");
+  const returnTo = str(formData, "return_to");
+  const back = `/dashboard/drivers${returnTo ? `?${returnTo}` : ""}`;
+  const backWithError = (error: string) => {
+    const params = new URLSearchParams(returnTo);
+    params.set("error", error);
+    params.set("edit", id);
+    redirect(`/dashboard/drivers?${params.toString()}`);
+  };
+  if (!id) redirect(back);
+
+  // One read gathers status + every reference count that matters
+  const rows = await prisma.$queryRaw<
+    Array<{
+      status: string;
+      trips: number;
+      statements: number;
+      ownerships: number;
+      linked: number;
+    }>
+  >`
+    SELECT d.status::text AS status,
+           (SELECT count(*) FROM pay.trips t WHERE t.driver_id = d.id)::int AS trips,
+           (SELECT count(*) FROM pay.payroll_statements s WHERE s.driver_id = d.id)::int AS statements,
+           (SELECT count(*) FROM ops.truck_ownerships o WHERE o.owner_driver_id = d.id)::int AS ownerships,
+           (SELECT count(*) FROM common.users u WHERE u.id = d.linked_user_id)::int AS linked
+    FROM ops.drivers d
+    WHERE d.id = ${id}::bigint
+    LIMIT 1
+  `;
+  const target = rows[0];
+  if (!target) redirect(back);
+
+  if (target.status !== "INACTIVE") backWithError("delete_only_inactive");
+  if (target.trips > 0) backWithError("delete_has_trips");
+  if (target.statements > 0) backWithError("delete_has_statements");
+  if (target.ownerships > 0) backWithError("delete_has_ownerships");
+  if (target.linked > 0) backWithError("delete_has_account");
+
+  await prisma.$executeRaw`DELETE FROM ops.drivers WHERE id = ${id}::bigint`;
+
+  revalidatePath("/dashboard/drivers");
+  revalidatePath("/dashboard");
+  redirect(withFlash("/dashboard/drivers", returnTo, "deleted"));
+}

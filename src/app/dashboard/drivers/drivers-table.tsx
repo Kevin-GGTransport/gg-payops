@@ -5,12 +5,14 @@ import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { DriverTypeBadge, StatusPill } from "@/components/badges";
+import { ConfirmAction } from "@/components/confirm-action";
 import { inactiveRowClass, LG_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import { daysUntil } from "@/lib/format";
+import { submitWithToast } from "@/lib/submit-action";
 import { PRICING_MODE_LABELS } from "@/lib/labels";
 import type { DriverRow } from "@/lib/queries/drivers";
-import { setDriverStatus } from "./actions";
+import { setDriverStatus, deleteDriver } from "./actions";
 
 
 /** Driver roster on the shared TanStack + shadcn table shell */
@@ -149,6 +151,31 @@ export function DriversTable({
                 {driver.status === "ACTIVE" ? "停用" : "启用"}
               </SubmitButton>
             </form>
+            {/* Deletion is INACTIVE-only and refuses rows with any business
+                reference (wage history is anchored on driver_id) */}
+            {driver.status === "INACTIVE" && (
+              <ConfirmAction
+                danger
+                title="删除这位司机？"
+                description="仅停用且无任何行程、工资单、车辆归属或关联账号的档案可删除，删除后不可恢复。"
+                confirmLabel="删除"
+                pendingLabel="删除中…"
+                trigger={props => (
+                  <button {...props} className="linklike danger">
+                    删除
+                  </button>
+                )}
+                onConfirm={() => {
+                  const fd = new FormData();
+                  fd.set("id", driver.id);
+                  fd.set("return_to", returnTo);
+                  submitWithToast(fd, deleteDriver, {
+                    success: "司机已删除",
+                    failure: "删除失败，请重试"
+                  });
+                }}
+              />
+            )}
           </>
         ) : (
           <span className="text-muted-foreground">只读</span>
