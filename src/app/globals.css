@@ -672,9 +672,18 @@ th.col-th {
   @apply border-t border-route/20 bg-route/10 px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-route;
 }
 /* Entry sheet: add-row bar under the sheet - continue typing right after the
-   last row, no scrolling back to the top band */
+   last row, no scrolling back to the top band. Kept a plain container so the
+   count input can live inside it (other pages still use the bar as a button). */
 .add-row-bar {
   @apply mt-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-route/30 bg-route/5 py-1.5 text-[13px] font-medium text-route transition-colors hover:border-route hover:bg-route/15;
+}
+/* Clickable half of the entry add-row bar (the count input sits beside it) */
+.add-row-btn {
+  @apply flex cursor-pointer items-center gap-1.5 px-1 text-route;
+}
+/* Row-count field in the entry add-row bar: tiny centered mono number */
+.add-row-count {
+  @apply h-6 w-10 rounded-md border border-route/40 bg-background px-1 text-center font-mono text-[13px] font-medium text-route outline-none focus:border-route focus:ring-1 focus:ring-route/40;
 }
 /* 司机分组带：navy 顶线 + 浅底 + 底部细线，与下方表格明确分段 */
 .group-band {

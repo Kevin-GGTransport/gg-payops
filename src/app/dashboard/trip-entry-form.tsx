@@ -155,6 +155,8 @@ type TripEntryFormProps = {
 };
 
 const INITIAL_ROWS = 10;
+/** Upper bound for one add-row bar click - a batch of legs, not a runaway */
+const MAX_ADD_ROWS = 30;
 /** Blank fuel rows a fresh fuel section opens with (a week is a few states) */
 const FUEL_INITIAL_ROWS = 2;
 
@@ -1275,6 +1277,9 @@ const GroupSection = React.memo(function GroupSection({
   const [nextRowId, setNextRowId] = React.useState(
     group.rows.reduce((max, r) => Math.max(max, r.id), 0) + 1
   );
+  // Add-row bar's row count as raw text: keystrokes are never rewritten while
+  // focused, the value normalizes (clamped integer) on blur only
+  const [rowCountText, setRowCountText] = React.useState("1");
   // rowId -> current to-value, feeding the next leg's carry-over start
   const [toByRow, setToByRow] = React.useState<Record<number, string>>({});
   // rowId -> current from-value, anchoring package circuit detection
@@ -1474,10 +1479,38 @@ const GroupSection = React.memo(function GroupSection({
     reportDriver(driverId);
   }, [driverId, reportDriver]);
 
-  function addRow() {
+  /** Clamp the bar's count text to a sane integer; invalid/empty falls back to 1 */
+  function parseRowCount(text: string): number {
+    const parsed = Number.parseInt(text, 10);
+    if (!Number.isFinite(parsed)) return 1;
+    return Math.min(Math.max(parsed, 1), MAX_ADD_ROWS);
+  }
+
+  function addRows(count: number) {
     onDirty();
-    setRows(current => [...current, { id: nextRowId }]);
-    setNextRowId(id => id + 1);
+    setRows(current => [
+      ...current,
+      ...Array.from({ length: count }, (_, i) => ({ id: nextRowId + i }))
+    ]);
+    setNextRowId(nextRowId + count);
+  }
+
+  /** Bar button: append N rows per the count field, then reset it to 1 */
+  function addFromBar() {
+    addRows(parseRowCount(rowCountText));
+    setRowCountText("1");
+  }
+
+  function normalizeRowCount() {
+    setRowCountText(String(parseRowCount(rowCountText)));
+  }
+
+  // Enter in the count field must not implicitly submit the entry form - it
+  // commits the add instead (type 5, Enter -> 5 rows land)
+  function handleCountKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    addFromBar();
   }
 
   const removeRowById = React.useCallback(
@@ -1910,11 +1943,26 @@ const GroupSection = React.memo(function GroupSection({
       )}
 
       {/* Add-row bar sits under the sheet: finishing the last row, the clerk
-          continues right there - no scrolling back to the top band */}
-      <button type="button" className="add-row-bar" onClick={addRow}>
-        <PlusIcon className="size-3.5" />
-        添加行程
-      </button>
+          continues right there - no scrolling back to the top band. The count
+          field batches the append (default 1, clamped 1-30, reset on add). */}
+      <div className="add-row-bar">
+        <button type="button" className="add-row-btn" onClick={addFromBar}>
+          <PlusIcon className="size-3.5" />
+          添加行程
+        </button>
+        <input
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="添加行数"
+          className="add-row-count"
+          value={rowCountText}
+          onChange={e => setRowCountText(e.target.value)}
+          onBlur={normalizeRowCount}
+          onKeyDown={handleCountKeyDown}
+        />
+        行
+      </div>
 
       {/* Fuel-by-state rollup of this group's week: one collapsible section
           per driver group, submitted with the trips onto the statement's
