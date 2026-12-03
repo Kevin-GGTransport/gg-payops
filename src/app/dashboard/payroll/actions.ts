@@ -388,14 +388,14 @@ export async function copyStatement(
     const inserted = await tx.$executeRaw`
       INSERT INTO pay.trips(driver_id, trip_date, operation, load_no,
         from_location_id, to_location_id, miles, fuel_gallons, pay_amount, fuel_subsidy, notes,
-        driver_name, truck_snapshot, package_id, package_note, settle_date)
+        driver_name, truck_snapshot, package_id, package_note, settle_date, sort_order)
       SELECT ${targetDriverId}::bigint, t.trip_date, t.operation, t.load_no,
              t.from_location_id, t.to_location_id, t.miles, t.fuel_gallons, t.pay_amount,
              CASE WHEN ${target.driver_type} = 'OWNER'
                   THEN round(t.miles * ${fuelSubsidyRate}::numeric, 2)
                   ELSE 0 END,
              t.notes, ${target.full_name}, ${truckSnapshot}::jsonb,
-             t.package_id, t.package_note, t.settle_date
+             t.package_id, t.package_note, t.settle_date, t.sort_order
       FROM pay.trips t
       WHERE t.driver_id = ${source.driver_id}::bigint
         AND COALESCE(t.settle_date, t.trip_date) >= ${source.period_start}::date

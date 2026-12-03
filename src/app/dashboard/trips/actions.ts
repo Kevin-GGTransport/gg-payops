@@ -112,7 +112,7 @@ async function applyTripUpdate(
   const helpedUnload = str(formData, `${prefix}helped_unload`) === "1";
 
   await (options?.tx ?? prisma).$executeRaw`
-    UPDATE pay.trips SET
+    UPDATE pay.trips u SET
       trip_date = ${newDate}::date,
       operation = ${validOperations.has(rawOperation) ? rawOperation : current.operation},
       load_no = ${str(formData, `${prefix}load_no`)},
@@ -125,8 +125,18 @@ async function applyTripUpdate(
       pay_amount = ${Math.round(num0(str(formData, `${prefix}pay_amount`)) * 100) / 100},
       fuel_subsidy = ${calcFuelSubsidy({ driverType: current.driver_type ?? undefined, miles: milesNum, rate: fuelSubsidyRate })},
       notes = ${str(formData, `${prefix}notes`) || null},
-      sort_order = CASE WHEN ${newDate}::date <> ${current.trip_date}::date THEN NULL ELSE sort_order END
-    WHERE id = ${id}::bigint
+      sort_order = CASE
+        WHEN ${newDate}::date <> ${current.trip_date}::date THEN (
+          -- Day moves re-slot the leg at the new day's end (max+1), keeping
+          -- the day's numbers monotonic instead of dropping it to NULL
+          SELECT coalesce(max(x.sort_order), 0) + 1
+          FROM pay.trips x
+          WHERE x.driver_id = u.driver_id
+            AND x.trip_date = ${newDate}::date
+            AND x.id <> u.id
+        )
+        ELSE u.sort_order END
+    WHERE u.id = ${id}::bigint
   `;
 
   // Statements follow the money: a deferred leg pays in its settle period
@@ -373,7 +383,9 @@ export async function saveStatementSheet(formData: FormData) {
   const driver = driverRows[0];
   const today = todayIso();
 
-  // Appended rows as one INSERT's VALUES list (entry's lenient semantics)
+  // Appended rows as plain parsed data (entry's lenient semantics): the
+  // VALUES fragments build inside the transaction below so the day-ordinal
+  // lookup sees the date edits this same save just committed
   const newLegs =
     driver
       ? newRows.map(({ p }) => {
@@ -387,21 +399,21 @@ export async function saveStatementSheet(formData: FormData) {
           );
           return {
             tripDate,
-            sql: Prisma.sql`
-              (${driverId}::bigint, ${tripDate}::date,
-               ${validOperations.has(rawOperation) ? rawOperation : fallbackOperation},
-               ${str(formData, `${p}load_no`)},
-               ${endpointIds.get(endpointToken(`${p}from_location`)) || null}::bigint,
-               ${endpointIds.get(endpointToken(`${p}to_location`)) || null}::bigint,
-               ${stopCount},
-               ${str(formData, `${p}helped_unload`) === "1"},
-               ${milesNum},
-               ${Math.round(num0(str(formData, `${p}fuel_gallons`)) * 100) / 100},
-               ${Math.round(num0(str(formData, `${p}pay_amount`)) * 100) / 100},
-               ${calcFuelSubsidy({ driverType: driver.driver_type === "OWNER" ? "OWNER" : "DRIVER", miles: milesNum, rate: sheetFuelSubsidyRate })},
-               ${str(formData, `${p}notes`) || null},
-               ${driver.full_name})
-            `
+            operation: validOperations.has(rawOperation) ? rawOperation : fallbackOperation,
+            loadNo: str(formData, `${p}load_no`),
+            fromId: endpointIds.get(endpointToken(`${p}from_location`)) || "",
+            toId: endpointIds.get(endpointToken(`${p}to_location`)) || "",
+            stopCount,
+            helpedUnload: str(formData, `${p}helped_unload`) === "1",
+            milesNum,
+            fuelNum: Math.round(num0(str(formData, `${p}fuel_gallons`)) * 100) / 100,
+            payNum: Math.round(num0(str(formData, `${p}pay_amount`)) * 100) / 100,
+            subsidyNum: calcFuelSubsidy({
+              driverType: driver.driver_type === "OWNER" ? "OWNER" : "DRIVER",
+              miles: milesNum,
+              rate: sheetFuelSubsidyRate
+            }),
+            notes: str(formData, `${p}notes`) || null
           };
         })
       : [];
@@ -421,12 +433,40 @@ export async function saveStatementSheet(formData: FormData) {
       }
 
       if (newLegs.length > 0) {
+        // Intra-day ordinals continue from each target date's current max
+        // (queried here, inside the transaction, so date edits just applied
+        // above are counted); batch row order breaks ties within the save
+        const dayMaxes = await tx.$queryRaw<
+          Array<{ trip_date: string; max_no: number }>
+        >`
+          SELECT to_char(trip_date, 'YYYY-MM-DD') AS trip_date,
+                 coalesce(max(sort_order), 0) AS max_no
+          FROM pay.trips
+          WHERE driver_id = ${driverId}::bigint
+          GROUP BY trip_date
+        `;
+        const maxBy = new Map(dayMaxes.map(r => [r.trip_date, r.max_no]));
+        const nextSeq = new Map<string, number>();
+        const seqOf = (d: string) => {
+          const n = (nextSeq.get(d) ?? maxBy.get(d) ?? 0) + 1;
+          nextSeq.set(d, n);
+          return n;
+        };
+        const values = newLegs.map(leg => Prisma.sql`
+          (${driverId}::bigint, ${leg.tripDate}::date,
+           ${leg.operation}, ${leg.loadNo},
+           ${leg.fromId || null}::bigint, ${leg.toId || null}::bigint,
+           ${leg.stopCount}, ${leg.helpedUnload},
+           ${leg.milesNum}, ${leg.fuelNum},
+           ${leg.payNum}, ${leg.subsidyNum}, ${leg.notes}, ${driver.full_name},
+           ${seqOf(leg.tripDate)})
+        `);
         await tx.$executeRaw`
           INSERT INTO pay.trips
             (driver_id, trip_date, operation, load_no, from_location_id, to_location_id,
              stop_count, helped_unload,
-             miles, fuel_gallons, pay_amount, fuel_subsidy, notes, driver_name)
-          VALUES ${Prisma.join(newLegs.map(leg => leg.sql))}
+             miles, fuel_gallons, pay_amount, fuel_subsidy, notes, driver_name, sort_order)
+          VALUES ${Prisma.join(values)}
         `;
         for (const leg of newLegs) {
           refs.push({ driverId, periodStart: periodOf(leg.tripDate).start });

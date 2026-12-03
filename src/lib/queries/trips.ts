@@ -330,11 +330,13 @@ export function chainDayLegs<T extends ChainableLeg>(legs: T[]): T[] {
 }
 
 /**
- * Payroll drill-down: every leg of one driver inside the period, grouped by
- * date, each day chained origin -> destination (entry order fills the gaps).
+ * Payroll drill-down: every leg of one driver inside the period, plain SQL
+ * order - days by trip_date, then sort_order (the intra-day ordinal written
+ * at entry/append, rewritten dense by the sheet drag; NULLS LAST + id only
+ * tiebreak the rare stale number a claim release can leave behind).
  */
 export async function driverPeriodTrips(period: Period, driverId: string) {
-  const rows = await prisma.$queryRaw<DriverPeriodTripRow[]>`
+  return prisma.$queryRaw<DriverPeriodTripRow[]>`
     SELECT t.id::text, t.driver_id::text, t.driver_name,
            d.driver_type::text AS driver_type, d.price_as_driver,
            t.truck_snapshot->>'vehicle_class' AS vehicle_class,
@@ -358,20 +360,6 @@ export async function driverPeriodTrips(period: Period, driverId: string) {
       AND COALESCE(t.settle_date, t.trip_date) <= ${period.end}::date
     ORDER BY t.trip_date, t.sort_order NULLS LAST, t.id
   `;
-  // created_at ties within a submitted batch (one multi-row INSERT shares the
-  // transaction timestamp), so id - the entry order - is the only stable base
-  // before chaining
-  const days: DriverPeriodTripRow[][] = [];
-  for (const row of rows) {
-    const day = days[days.length - 1];
-    if (day && day[0].trip_date === row.trip_date) day.push(row);
-    else days.push([row]);
-  }
-  // Any manual sort_order freezes the day's order as-is (a clerk dragged it);
-  // new NULL legs already sit at the day's end by id per the SQL order
-  return days.flatMap(day =>
-    day.some(l => l.sort_order !== null) ? day : chainDayLegs(day)
-  );
 }
 
 /**

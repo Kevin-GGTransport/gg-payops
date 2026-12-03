@@ -468,6 +468,38 @@ export async function addTripsBatch(formData: FormData) {
     active.flatMap(g => groups[g].rows.flatMap(r => [r.from, r.to]))
   );
 
+  // Intra-day ordinals (sort_order) continue from each (driver, date)'s
+  // current max, so a later batch for an already-entered day always sits
+  // after the existing legs instead of colliding with their numbers
+  const dayKeys = [
+    ...new Set(active.flatMap(g => groups[g].rows.map(row => `${groups[g].driverId}|${row.tripDate}`)))
+  ];
+  const dayMaxRows = dayKeys.length
+    ? await prisma.$queryRaw<
+        Array<{ driver_id: string; trip_date: string; max_no: number }>
+      >`
+        SELECT t.driver_id::text, to_char(t.trip_date, 'YYYY-MM-DD') AS trip_date,
+               coalesce(max(t.sort_order), 0) AS max_no
+        FROM pay.trips t
+        JOIN (VALUES ${Prisma.join(
+          dayKeys.map(key => {
+            const [driverId, tripDate] = key.split("|");
+            return Prisma.sql`(${driverId}::bigint, ${tripDate}::date)`;
+          })
+        )}) AS w(driver_id, trip_date)
+          ON t.driver_id = w.driver_id AND t.trip_date = w.trip_date
+        GROUP BY t.driver_id, t.trip_date
+      `
+    : [];
+  const dayMax = new Map(dayMaxRows.map(r => [`${r.driver_id}|${r.trip_date}`, r.max_no]));
+  const nextSeq = new Map<string, number>();
+  const seqOf = (driverId: string, tripDate: string) => {
+    const key = `${driverId}|${tripDate}`;
+    const n = (nextSeq.get(key) ?? dayMax.get(key) ?? 0) + 1;
+    nextSeq.set(key, n);
+    return n;
+  };
+
   const insertRows = active.flatMap(gi =>
     groups[gi].rows.map(row => {
       const snapshot = truckSnapshots.get(groups[gi].truckId);
@@ -491,7 +523,8 @@ export async function addTripsBatch(formData: FormData) {
         }),
         notes: row.notes || null,
         packageId: row.packageId,
-        packageNote: row.packageNote
+        packageNote: row.packageNote,
+        sortOrder: seqOf(groups[gi].driverId, row.tripDate)
       };
     })
   );
@@ -502,7 +535,7 @@ export async function addTripsBatch(formData: FormData) {
      ${r.fromId || null}::bigint, ${r.toId || null}::bigint, ${r.stopCount}, ${r.helpedUnload},
      ${r.milesNum}, ${r.payNum},
      ${r.subsidyNum}, ${r.notes}, ${r.driverName}, ${r.truckSnapshot ?? null}::jsonb,
-     ${r.packageId}, ${r.packageNote})
+     ${r.packageId}, ${r.packageNote}, ${r.sortOrder})
   `);
 
   // One transaction owns the whole write chain (trips INSERT + fuel + fees +
@@ -516,7 +549,7 @@ export async function addTripsBatch(formData: FormData) {
         INSERT INTO pay.trips(driver_id, trip_date, operation, load_no,
           from_location_id, to_location_id, stop_count, helped_unload,
           miles, pay_amount, fuel_subsidy, notes,
-          driver_name, truck_snapshot, package_id, package_note)
+          driver_name, truck_snapshot, package_id, package_note, sort_order)
         VALUES ${Prisma.join(values)}
       `;
 

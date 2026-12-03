@@ -78,6 +78,9 @@ const cellHint = "block text-[10px] leading-tight font-normal text-muted-foregro
 /** Stable column set (module scope: a fresh array per render churns TanStack's sizing sync) */
 const SHEET_COLUMNS: ColumnDef<unknown, unknown>[] = [
   DRAG_HANDLE_COLUMN,
+  // Intra-day ordinal (render position; equals the stored sort_order while
+  // the day is dense, renumbers for free on drag/delete/append)
+  { id: "seq", header: "序号", size: 48, enableResizing: false, meta: { headerClass: "ctr" } },
   { id: "date", header: "日期", size: 132, minSize: 118 },
   { id: "from", header: "起点", size: 138 },
   { id: "to", header: "终点", size: 138 },
@@ -141,6 +144,7 @@ function planPaySpans(days: DayGroup[]) {
  */
 const EditableLegRow = React.memo(function EditableLegRow({
   leg,
+  ordinal,
   locations,
   operations,
   wageRules,
@@ -161,6 +165,8 @@ const EditableLegRow = React.memo(function EditableLegRow({
   onValues
 }: {
   leg: DriverPeriodTripRow;
+  /** Rendered position within the day (the visible 序号) */
+  ordinal: number;
   locations: LocationOption[];
   operations: OperationOption[];
   wageRules: WageRulesIndex;
@@ -355,6 +361,9 @@ const EditableLegRow = React.memo(function EditableLegRow({
       className={`${draggable ? "row-dragging" : ""}${dropMark ? ` drop-${dropMark}` : ""}${added ? " bg-red-50/40" : ""}`}
     >
       <DragHandleCell id={leg.id} label={`拖拽调整${legLabel}顺序`} onArmDrag={onArmDrag} />
+      <td className="ctr px-1.5 font-mono text-[12px] tabular-nums text-foreground">
+        {ordinal}
+      </td>
       <td className="px-1.5">
         <DateField
           name={`${prefix}trip_date`}
@@ -745,6 +754,9 @@ const NewLegRow = React.memo(function NewLegRow({
     <tr>
       {/* Handle slot stays visually consistent; appended rows never drag */}
       <td className="ctr px-1" />
+      <td className="ctr px-1.5 font-mono text-[12px] tabular-nums text-foreground">
+        {rowIndex + 1}
+      </td>
       <td className="px-1.5">
         <DateField
           name={`${prefix}trip_date`}
@@ -1279,10 +1291,11 @@ export function PayrollLegsTable({
             </tr>
           )}
           {viewDays.flatMap(day => [
-            ...day.legs.map(leg => (
+            ...day.legs.map((leg, i) => (
               <EditableLegRow
                 key={leg.id}
                 leg={leg}
+                ordinal={i + 1}
                 locations={edit.locations}
                 operations={edit.operations}
                 wageRules={edit.wageRules}
@@ -1308,7 +1321,7 @@ export function PayrollLegsTable({
               const t = totalsByDay.get(day.date) ?? { miles: 0, fuel: 0, pay: 0, subsidy: 0 };
               return (
                 <tr key={`sub-${day.date}`} className="matrix-sub">
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     小计 · {day.date.slice(5).replace("-", "/")} 周{dowOf(day.date)}
                     {attendanceEnabled && (
                       <label className="ml-3 inline-flex items-center gap-1.5 text-[11px] font-normal tracking-normal text-muted-foreground">
@@ -1337,7 +1350,7 @@ export function PayrollLegsTable({
           ])}
           {viewDays.length > 1 && (
             <tr className="matrix-total">
-              <td colSpan={6}>周合计 · {viewDays.length} 天</td>
+              <td colSpan={7}>周合计 · {viewDays.length} 天</td>
               <td>{fmtMiles(week.miles.toString())}</td>
               <td>{fmtFuel(week.fuel.toString())}</td>
               <td>{week.subsidy > 0 ? money(week.subsidy.toString()) : "—"}</td>
@@ -1365,9 +1378,12 @@ export function PayrollLegsTable({
                       顺延补录 · {deferred.length} 段 · 工资计入本周期，日期为实际业务日期（不计出勤日）
                     </td>
                   </tr>
-                  {deferred.map(leg => (
+                  {deferred.map((leg, i) => (
                     <tr key={leg.id}>
                       <td />
+                      <td className="ctr font-mono text-[12px] tabular-nums text-muted-foreground">
+                        {i + 1}
+                      </td>
                       <td className="mono">
                         {leg.trip_date}
                         <span className="ml-1.5 rounded-sm bg-amber-100 px-1 py-px text-[10px] font-medium text-amber-800">
@@ -1378,6 +1394,11 @@ export function PayrollLegsTable({
                       <td className="mono">{leg.to_code ?? "?"}</td>
                       <td className="mono">{leg.operation}</td>
                       <td className="mono">{leg.load_no || "—"}</td>
+                      {/* Claimed legs never carry stop counts or unload flags
+                          into the trailing block; empty cells keep the row
+                          aligned with the sheet's column set */}
+                      <td className="mono text-muted-foreground/40">—</td>
+                      <td className="mono text-center text-muted-foreground/40">—</td>
                       <td className="mono num">{fmtMiles(leg.miles)}</td>
                       <td className="mono num">
                         {Number(leg.fuel_gallons) > 0 ? fmtFuel(leg.fuel_gallons) : "—"}
@@ -1395,7 +1416,7 @@ export function PayrollLegsTable({
                     </tr>
                   ))}
                   <tr className="matrix-sub">
-                    <td colSpan={6}>顺延小计</td>
+                    <td colSpan={7}>顺延小计</td>
                     <td>{fmtMiles(t.miles.toString())}</td>
                     <td>{fmtFuel(t.fuel.toString())}</td>
                     <td>{t.subsidy > 0 ? money(t.subsidy.toString()) : "—"}</td>
