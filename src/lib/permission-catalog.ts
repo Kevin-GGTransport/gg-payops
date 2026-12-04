@@ -15,6 +15,8 @@ export const PERMISSION_CODES = [
   "truck.write",
   "location.read",
   "location.write",
+  "distance_rule.read",
+  "distance_rule.write",
   "department.read",
   "department.write",
   "operation.read",
@@ -42,6 +44,8 @@ export const PERMISSION_LABELS: Record<PermissionCode, string> = {
   "truck.write": "车辆编辑",
   "location.read": "位置查看",
   "location.write": "位置编辑",
+  "distance_rule.read": "固定里程查看",
+  "distance_rule.write": "固定里程编辑",
   "department.read": "部门查看",
   "department.write": "部门编辑",
   "operation.read": "操作类型查看",
@@ -92,6 +96,11 @@ export const PERMISSION_MODULES: ReadonlyArray<{
     module: "location",
     label: "位置",
     permissions: ["location.read", "location.write"]
+  },
+  {
+    module: "distance_rule",
+    label: "固定里程",
+    permissions: ["distance_rule.read", "distance_rule.write"]
   },
   {
     module: "department",

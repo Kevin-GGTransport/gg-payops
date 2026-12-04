@@ -181,6 +181,7 @@ const NAV_ORDER: readonly NavTarget[] = [
   { href: "/dashboard/drivers", permission: "driver.read" },
   { href: "/dashboard/trucks", permission: "truck.read" },
   { href: "/dashboard/locations", permission: "location.read" },
+  { href: "/dashboard/distance-rules", permission: "distance_rule.read" },
   { href: "/dashboard/operations", permission: "operation.read" },
   { href: "/dashboard/accounts", permission: "account.read" },
   { href: "/dashboard/roles", permission: "role.read" }

@@ -27,6 +27,7 @@ import {
   resolveWageRule,
   type WageRulesIndex
 } from "@/lib/wage";
+import type { CalcStatus, DistanceResponse } from "@/lib/distance";
 import type { OperationType } from "@/lib/labels";
 import type { OperationOption } from "../trip-entry-form";
 import type { DriverPeriodTripRow } from "@/lib/queries/trips";
@@ -99,8 +100,6 @@ const NO_ROWS: unknown[] = [];
 
 /** One leg's live numeric state, feeding day subtotals / week totals / strip */
 type LegValues = { miles: number; fuel: number; pay: number; subsidy: number };
-
-type CalcStatus = "loading" | "auto" | "failed";
 
 /** Carrier-headed contiguous run of one package inside a day: the pay cell
  *  merges across the run (members skip their own cell, their hidden inputs
@@ -256,10 +255,10 @@ const EditableLegRow = React.memo(function EditableLegRow({
           `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: { miles: number | null } = await res.json();
+        const data: DistanceResponse = await res.json();
         if (cancelled || id !== requestId.current) return;
         if (typeof data.miles === "number" && data.miles > 0) {
-          setStatus("auto");
+          setStatus(data.source === "rule" ? "rule" : "auto");
           setManual(false);
           setMilesValue(String(data.miles));
         } else {
@@ -347,9 +346,11 @@ const EditableLegRow = React.memo(function EditableLegRow({
       ? "测算中…"
       : manual
         ? "手动输入"
-        : phase === "failed"
-          ? "未能测算，请手填"
-          : "";
+        : phase === "rule"
+          ? "规则里程"
+          : phase === "failed"
+            ? "未能测算，请手填"
+            : "";
 
   return (
     <tr
@@ -495,7 +496,11 @@ const EditableLegRow = React.memo(function EditableLegRow({
           className={`${redIf("miles", cellInputRed, cellInput)} font-mono`}
         />
         {milesHint && (
-          <span className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""}`}>
+          <span
+            className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""} ${
+              phase === "rule" ? "text-route" : ""
+            }`}
+          >
             {milesHint}
           </span>
         )}
@@ -684,10 +689,10 @@ const NewLegRow = React.memo(function NewLegRow({
           `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: { miles: number | null } = await res.json();
+        const data: DistanceResponse = await res.json();
         if (cancelled || id !== requestId.current) return;
         if (typeof data.miles === "number" && data.miles > 0) {
-          setStatus("auto");
+          setStatus(data.source === "rule" ? "rule" : "auto");
           setManual(false);
           setMilesValue(String(data.miles));
         } else {
@@ -746,9 +751,11 @@ const NewLegRow = React.memo(function NewLegRow({
       ? "测算中…"
       : manual
         ? "手动输入"
-        : phase === "failed"
-          ? "未能测算，请手填"
-          : "";
+        : phase === "rule"
+          ? "规则里程"
+          : phase === "failed"
+            ? "未能测算，请手填"
+            : "";
 
   return (
     <tr>
@@ -883,7 +890,11 @@ const NewLegRow = React.memo(function NewLegRow({
           className={`${cellInput} font-mono`}
         />
         {milesHint && (
-          <span className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""}`}>
+          <span
+            className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""} ${
+              phase === "rule" ? "text-route" : ""
+            }`}
+          >
             {milesHint}
           </span>
         )}

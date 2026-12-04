@@ -18,6 +18,7 @@ import {
   resolveWageRule,
   type WageRulesIndex
 } from "@/lib/wage";
+import type { CalcStatus, DistanceResponse } from "@/lib/distance";
 import type { DriverType, OperationType } from "@/lib/labels";
 import type { OperationOption } from "../trip-entry-form";
 import type { TripEditRow } from "@/lib/queries/trips";
@@ -36,12 +37,15 @@ function DialogField({
   label,
   hint,
   hintDanger = false,
+  hintAccent = false,
   className,
   children
 }: {
   label: string;
   hint?: string;
   hintDanger?: boolean;
+  /** Route-accent hint tone (fixed-mileage rule provenance) */
+  hintAccent?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -52,7 +56,7 @@ function DialogField({
       {hint && (
         <span
           className={`text-[10px] leading-tight font-normal ${
-            hintDanger ? "text-destructive" : "text-muted-foreground"
+            hintDanger ? "text-destructive" : hintAccent ? "text-route" : "text-muted-foreground"
           }`}
         >
           {hint}
@@ -129,8 +133,6 @@ export function TripEditDialog({
   );
 }
 
-type CalcStatus = "loading" | "auto" | "failed";
-
 function EditForm({
   trip,
   locations,
@@ -186,10 +188,10 @@ function EditForm({
           `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: { miles: number | null } = await res.json();
+        const data: DistanceResponse = await res.json();
         if (cancelled || id !== requestId.current) return;
         if (typeof data.miles === "number" && data.miles > 0) {
-          setStatus("auto");
+          setStatus(data.source === "rule" ? "rule" : "auto");
           setManual(false);
           setMilesValue(String(data.miles));
         } else {
@@ -254,9 +256,11 @@ function EditForm({
       ? "测算中…"
       : manual
         ? "手动输入"
-        : phase === "failed"
-          ? "未能测算，请手填"
-          : "";
+        : phase === "rule"
+          ? "规则里程"
+          : phase === "failed"
+            ? "未能测算，请手填"
+            : "";
 
   return (
     <form action={updateTrip} aria-label="行程编辑卡">
@@ -327,7 +331,12 @@ function EditForm({
             className={`${fieldInput} font-mono font-semibold`}
           />
         </DialogField>
-        <DialogField label="里程 (mi)" hint={milesHint} hintDanger={phase === "failed"}>
+        <DialogField
+          label="里程 (mi)"
+          hint={milesHint}
+          hintDanger={phase === "failed"}
+          hintAccent={phase === "rule"}
+        >
           <Input
             type="number"
             name="miles"

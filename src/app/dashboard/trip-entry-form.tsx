@@ -32,6 +32,7 @@ import {
   resolveWageRule,
   type WageRulesIndex
 } from "@/lib/wage";
+import type { CalcStatus, DistanceResponse } from "@/lib/distance";
 import { money, todayIso } from "@/lib/format";
 import { defaultPeriod, periodLabel, periodOf, shiftPeriod } from "@/lib/period";
 import {
@@ -276,8 +277,6 @@ const DOW = ["日", "一", "二", "三", "四", "五", "六"];
 function dowOf(iso: string) {
   return DOW[new Date(`${iso}T00:00:00Z`).getUTCDay()];
 }
-
-type CalcStatus = "loading" | "auto" | "failed";
 
 /** Package pricing mode of one group sheet (per-leg default) */
 type PkgUnit = PricingMode;
@@ -596,10 +595,10 @@ const EntryRow = React.memo(function EntryRow({
           `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
         );
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: { miles: number | null } = await res.json();
+        const data: DistanceResponse = await res.json();
         if (cancelled || id !== requestId.current) return;
         if (typeof data.miles === "number" && data.miles > 0) {
-          setStatus("auto");
+          setStatus(data.source === "rule" ? "rule" : "auto");
           setManual(false);
           setMilesValue(String(data.miles));
           // Measured miles land after the debounce that saved the pick itself -
@@ -696,9 +695,11 @@ const EntryRow = React.memo(function EntryRow({
       ? "测算中…"
       : manual
         ? "手动输入"
-        : phase === "failed"
-          ? "未能测算，请手填"
-          : "";
+        : phase === "rule"
+          ? "规则里程"
+          : phase === "failed"
+            ? "未能测算，请手填"
+            : "";
 
   return (
     <tr
@@ -843,7 +844,11 @@ const EntryRow = React.memo(function EntryRow({
           className={`${cellInput} font-mono`}
         />
         {milesHint && (
-          <span className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""}`}>
+          <span
+            className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""} ${
+              phase === "rule" ? "text-route" : ""
+            }`}
+          >
             {milesHint}
           </span>
         )}

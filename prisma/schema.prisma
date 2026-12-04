@@ -212,6 +212,25 @@ model Location {
   @@schema("ops")
 }
 
+/// Fixed mileage for an unordered dictionary-location pair (A<->B reads the
+/// same value; bidirectional uniqueness is enforced by a LEAST/GREATEST
+/// expression index in the DDL, not expressible here). /api/distance returns
+/// ACTIVE rows instead of calling Google when both endpoints are loc: picks.
+/// Raw-SQL access only.
+model LocationDistanceRule {
+  id             BigInt       @id @default(autoincrement()) @db.BigInt
+  fromLocationId BigInt       @map("from_location_id") @db.BigInt
+  toLocationId   BigInt       @map("to_location_id") @db.BigInt
+  miles          Decimal      @db.Decimal(10, 2)
+  note           String?      @db.VarChar(255)
+  status         RecordStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("location_distance_rules")
+  @@schema("ops")
+}
+
 /// Vehicle profile; ids are bigint identity in the actual DDL (raw-SQL access)
 model Truck {
   id           BigInt       @id @default(autoincrement()) @db.BigInt

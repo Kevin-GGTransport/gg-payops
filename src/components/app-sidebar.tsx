@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LogOut,
   MapPin,
+  Route,
   ScrollText,
   Shapes,
   ShieldCheck,
@@ -79,6 +80,7 @@ const GROUPS: MenuGroup[] = [
       { href: "/dashboard/drivers", label: "司机管理", icon: UserRound, permission: "driver.read" },
       { href: "/dashboard/trucks", label: "车辆管理", icon: Truck, permission: "truck.read" },
       { href: "/dashboard/locations", label: "位置管理", icon: MapPin, permission: "location.read" },
+      { href: "/dashboard/distance-rules", label: "固定里程", icon: Route, permission: "distance_rule.read" },
       { href: "/dashboard/operations", label: "操作类型", icon: Shapes, permission: "operation.read" }
     ]
   },
