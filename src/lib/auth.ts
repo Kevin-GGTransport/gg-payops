@@ -5,6 +5,7 @@ import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import bcrypt from "bcryptjs";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/auth.config";
@@ -96,8 +97,33 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   };
 });
 
+/**
+ * Sanitize a post-login landing path: accept app-relative paths (and the
+ * absolute same-app URLs the NextAuth middleware sends as callbackUrl,
+ * keeping only their path portion); reject everything else (protocol-
+ * relative //host, foreign URLs) so the value is always a safe same-app
+ * navigation target. Empty string = caller falls back to the default.
+ */
+export function safeCallbackPath(raw: string | null | undefined): string {
+  if (!raw) return "";
+  let value = raw;
+  try {
+    const url = new URL(raw);
+    value = url.pathname + url.search;
+  } catch {
+    // Relative form - keep as-is
+  }
+  return value.startsWith("/") && !value.startsWith("//") ? value : "";
+}
+
 export async function requireUser(): Promise<SessionUser> {
   const user = await getCurrentUser();
-  if (!user) redirect("/sign-in");
+  if (!user) {
+    // Land the user back where they were: a mid-sheet session expiry (page
+    // load or server action) bounces to sign-in carrying the referring page,
+    // and sign-in returns there after re-login instead of /dashboard
+    const back = safeCallbackPath((await headers()).get("referer"));
+    redirect(back ? `/sign-in?callbackUrl=${encodeURIComponent(back)}` : "/sign-in");
+  }
   return user;
 }

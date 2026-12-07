@@ -325,7 +325,9 @@
   @apply h-9 cursor-pointer rounded-md border border-white/30 bg-transparent px-3 text-slate-100 transition-colors hover:border-white/60 hover:text-white;
 }
 .linklike {
-  @apply cursor-pointer border-0 bg-none px-0 font-semibold text-route;
+  /* inline-flex + min-height gives touch targets a floor without inflating
+     table rows (mouse users see no difference) */
+  @apply inline-flex min-h-6 cursor-pointer items-center border-0 bg-none px-0 font-semibold text-route;
 }
 .linklike:hover {
   @apply underline;

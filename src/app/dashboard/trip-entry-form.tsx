@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PeriodPicker } from "@/components/period-picker";
-import { RosterTable, useRosterTable } from "@/components/roster-table";
+import { MD_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import {
   DragHandleCell,
   DRAG_HANDLE_COLUMN,
@@ -236,11 +236,14 @@ const SHEET_COLUMNS: ColumnDef<unknown, unknown>[] = [
   { id: "to_location", header: "终点", size: 130, minSize: 100 },
   { id: "operation", header: "操作", size: 72, minSize: 64 },
   { id: "load_no", header: "Load#", size: 90, minSize: 76 },
-  { id: "stop_count", header: "停靠点", size: 64, minSize: 56, enableResizing: false },
-  { id: "helped_unload", header: "卸货", size: 56, minSize: 50, enableResizing: false },
+  // Secondary columns hide below md (CSS only - the inputs stay in the DOM,
+  // so draft collection and submit semantics are untouched); the matching
+  // body cells carry MD_HIDDEN too
+  { id: "stop_count", header: "停靠点", size: 64, minSize: 56, enableResizing: false, meta: { headerClass: MD_HIDDEN } },
+  { id: "helped_unload", header: "卸货", size: 56, minSize: 50, enableResizing: false, meta: { headerClass: MD_HIDDEN } },
   { id: "miles", header: "里程 (mi)", size: 92, minSize: 80 },
   { id: "pay_amount", header: "本趟工资 ($)", size: 100, minSize: 92 },
-  { id: "notes", header: "备注", size: 182, minSize: 100 },
+  { id: "notes", header: "备注", size: 182, minSize: 100, meta: { headerClass: MD_HIDDEN } },
   { id: "delete", header: "操作", size: 40, enableResizing: false, meta: { headerClass: "px-1.5" } }
 ];
 
@@ -788,7 +791,7 @@ const EntryRow = React.memo(function EntryRow({
           className={`${cellInput} font-mono font-semibold`}
         />
       </td>
-      <td className="px-1.5">
+      <td className={`${MD_HIDDEN} px-1.5`}>
         {mileageMode ? (
           // 小车 per-stop pricing: the clerk types the stop count, the wage
           // cell reprices live (miles x rate + stops x per-stop)
@@ -810,7 +813,7 @@ const EntryRow = React.memo(function EntryRow({
           <span className="text-muted-foreground/40">—</span>
         )}
       </td>
-      <td className="px-1.5">
+      <td className={`${MD_HIDDEN} px-1.5`}>
         {showUnload ? (
           // 卸货协助: uncontrolled checkbox serialized with the row; the
           // statement multiplies by the version's unload subsidy
@@ -897,7 +900,7 @@ const EntryRow = React.memo(function EntryRow({
           <span className={cellHint}>该日期无生效规则</span>
         )}
       </td>
-      <td className="px-1.5">
+      <td className={`${MD_HIDDEN} px-1.5`}>
         <Input
           name={`${prefix}notes`}
           defaultValue={defaults?.notes || ""}

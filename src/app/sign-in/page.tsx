@@ -1,12 +1,17 @@
 import { authenticate } from "@/app/actions";
 import { SubmitButton } from "@/components/submit-button";
+import { safeCallbackPath } from "@/lib/auth";
 
 export default async function SignInPage({
   searchParams
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; callbackUrl?: string }>;
 }) {
-  const { error } = await searchParams;
+  const { error, callbackUrl } = await searchParams;
+  // Post-login landing path: allowlisted same-app path only (absolute
+  // same-app URLs from the middleware keep their path portion); rides the
+  // form as a hidden field so wrong-password retries keep it too
+  const backTo = safeCallbackPath(callbackUrl);
 
   return (
     <main className="auth-page">
@@ -42,6 +47,7 @@ export default async function SignInPage({
           ) : null}
 
           <form action={authenticate}>
+            {backTo && <input type="hidden" name="callbackUrl" value={backTo} />}
             <div className="field">
               <label htmlFor="email">用户名 / 邮箱</label>
               <input id="email" name="email" type="text" autoComplete="username" required />

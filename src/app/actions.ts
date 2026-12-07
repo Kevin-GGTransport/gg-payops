@@ -4,19 +4,29 @@ import { AuthError } from "next-auth";
 import bcrypt from "bcryptjs";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { signIn, signOut, requireUser } from "@/lib/auth";
+import { signIn, signOut, requireUser, safeCallbackPath } from "@/lib/auth";
 
 /** Credentials sign-in via form action; NEXT_REDIRECT from success passes through */
 export async function authenticate(formData: FormData) {
+  // Where to land after login: the hidden callbackUrl (set by sign-in from
+  // the expiry redirect / middleware param) or the entry page. Already an
+  // allowlisted same-app path - foreign or protocol-relative values drop
+  // to the default.
+  const callbackUrl = safeCallbackPath(String(formData.get("callbackUrl") ?? "")) || "/dashboard";
   try {
     await signIn("credentials", {
       email: formData.get("email"),
       password: formData.get("password"),
-      redirectTo: "/dashboard"
+      redirectTo: callbackUrl
     });
   } catch (error) {
     if (error instanceof AuthError) {
-      redirect(error.type === "CredentialsSignin" ? "/sign-in?error=invalid" : "/sign-in?error=unknown");
+      const back = callbackUrl !== "/dashboard" ? `&callbackUrl=${encodeURIComponent(callbackUrl)}` : "";
+      redirect(
+        error.type === "CredentialsSignin"
+          ? `/sign-in?error=invalid${back}`
+          : `/sign-in?error=unknown${back}`
+      );
     }
     throw error;
   }
