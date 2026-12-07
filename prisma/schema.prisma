@@ -284,6 +284,11 @@ model TruckOdometerReading {
   @@schema("ops")
 }
 
+// DB-only column (not modeled here - Prisma 6 cannot express generated
+// columns): pay.trips.settle_effective_date date GENERATED ALWAYS AS
+// (COALESCE(settle_date, trip_date)) STORED, indexed single-column and as
+// (driver_id, settle_effective_date); migration 0042. Raw-SQL hot paths
+// (statement sync, period totals, live_pay) filter on it.
 model Trip {
   id             Int           @id @default(autoincrement())
   driverId       Int           @map("driver_id")
