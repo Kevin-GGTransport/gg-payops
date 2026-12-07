@@ -79,6 +79,21 @@ export function StatementSheetForm({
   ].filter(Boolean);
   const hasUnsaved = unsavedParts.length > 0;
 
+  // Refresh / close / accidental sidebar nav would silently drop the dirty
+  // sections (there is no draft here, unlike the entry page) - the native
+  // guard asks first. Legit exits (save redirect, single-page form submit)
+  // happen through navigation the browser treats as started by the page, so
+  // only genuine leaves get the dialog
+  React.useEffect(() => {
+    if (!hasUnsaved) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasUnsaved]);
+
   // Pre-flight the same checks the action enforces, straight off the form
   // DOM: a bad row blocks the submit with a toast instead of a redirect
   // round-trip (server validation remains the backstop)

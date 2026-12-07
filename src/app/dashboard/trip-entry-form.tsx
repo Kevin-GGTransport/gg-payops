@@ -2541,6 +2541,26 @@ export function TripEntryForm({
       ref={formRef}
       action={submitEntry}
       aria-label="录入行程"
+      onKeyDown={e => {
+        // Enter in a plain text input must NOT implicitly submit the batch:
+        // entry is validation-free by design, so a stray Enter mid-typing
+        // would commit half-filled rows across every tab and clear the
+        // draft. The add-row bar's own handler runs first (target phase)
+        // and preventDefaults, so its "Enter = add rows" behavior survives
+        // via the defaultPrevented check; textareas and buttons pass through
+        if (
+          e.key === "Enter" &&
+          !e.defaultPrevented &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          !e.shiftKey &&
+          e.target instanceof HTMLInputElement &&
+          !["checkbox", "radio", "file", "submit", "button"].includes(e.target.type)
+        ) {
+          e.preventDefault();
+        }
+      }}
       onChange={e => {
         // Photo-panel events bubble too (it lives inside the form); those
         // don't make the entry rows dirty or feed the draft

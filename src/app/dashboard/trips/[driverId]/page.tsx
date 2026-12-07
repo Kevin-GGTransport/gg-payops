@@ -467,22 +467,40 @@ export default async function DriverPeriodPage({
               导出工资表
             </Link>
             {canVerify && statement && statement.status === "DRAFT" && legs.length > 0 && (
-              <form action={verifyStatement}>
-                <input type="hidden" name="id" value={statement.id} />
-                <input type="hidden" name="return_to" value={returnTo} />
-                <SubmitButton className="button button-dark" pendingLabel="核对中…">
-                  标记核对
-                </SubmitButton>
-              </form>
+              /* Same confirm guard as the payroll list - the header's bare
+                 one-click form let a misclick mark the sheet checked */
+              <StatusActionButton
+                statementId={statement.id}
+                action={verifyStatement}
+                triggerClass="button button-dark"
+                labels={{
+                  title: "标记核对？",
+                  description: "标记核对后数字仍实时跟随行程（不可退回）；司机确认后才会冻结留档。",
+                  confirmLabel: "核对",
+                  pendingLabel: "核对中…",
+                  trigger: "标记核对",
+                  successToast: "已核对",
+                  failureToast: "核对失败，请重试"
+                }}
+              />
             )}
             {canConfirm && statement && statement.status === "VERIFIED" && legs.length > 0 && (
-              <form action={confirmDriverStatement}>
-                <input type="hidden" name="id" value={statement.id} />
-                <input type="hidden" name="return_to" value={returnTo} />
-                <SubmitButton className="button button-dark" pendingLabel="确认中…">
-                  司机确认
-                </SubmitButton>
-              </form>
+              /* Confirmation freezes numbers + snapshot in one shot - the
+                 misclick guard mirrors the payroll list's wording */
+              <StatusActionButton
+                statementId={statement.id}
+                action={confirmDriverStatement}
+                triggerClass="button button-dark"
+                labels={{
+                  title: "标记司机确认？",
+                  description: "标记后金额冻结留档、行程只读；如需修改须「退回编辑」后重新确认。",
+                  confirmLabel: "司机确认",
+                  pendingLabel: "确认中…",
+                  trigger: "司机确认",
+                  successToast: "司机已确认",
+                  failureToast: "标记失败，请重试"
+                }}
+              />
             )}
             {canConfirm && !readOnly && statement && statement.status === "DONE" && (
               /* The only door back from the frozen archive: reopen to edit,
