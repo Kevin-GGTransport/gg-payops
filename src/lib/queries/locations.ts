@@ -68,8 +68,21 @@ export async function locationTypeCounts() {
   };
 }
 
+/** Picker option shape: address flattened to one line for display */
+export type LocationOption = {
+  id: string;
+  code: string;
+  name: string;
+  postal_code: string | null;
+  class_tag: string | null;
+  /** Cross-department leg pricing: a TO endpoint here prices by this dept */
+  department_id: string | null;
+  location_type: LocationType;
+  address: string | null;
+};
+
 /** Picker options: address flattened to one line for display */
-export async function activeLocationOptions() {
+export async function activeLocationOptions(): Promise<LocationOption[]> {
   const rows = await prisma.$queryRaw<
     Array<{
       id: string;

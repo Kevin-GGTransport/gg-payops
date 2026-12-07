@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { DriverTypeBadge, OperationBadge, PackageBadge, RoutePair } from "@/components/badges";
@@ -11,7 +12,13 @@ import { miles as fmtMiles, money } from "@/lib/format";
 import { submitWithToast } from "@/lib/submit-action";
 import type { TripRow } from "@/lib/queries/trips";
 import { deleteTrip } from "./actions";
-import { TripEditDialog, type TripEditDictionaries } from "./trip-edit-dialog";
+import { type TripEditDictionaries } from "./trip-edit-dialog";
+
+// Lazy chunk: the dialog (ComboboxField + date pickers + map picker) only
+// loads when a row's 编辑 is first clicked; the type import stays static
+const TripEditDialog = dynamic(() =>
+  import("./trip-edit-dialog").then(m => ({ default: m.TripEditDialog }))
+);
 
 
 /** Trip ledger on the shared TanStack + shadcn table shell */

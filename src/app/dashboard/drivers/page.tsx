@@ -39,13 +39,18 @@ export default async function DriversPage({
   searchParams: Promise<SearchParams>;
 }) {
   await requirePermission("driver.read");
-  const canWrite = (await getUserPermissions()).has("driver.write");
   const sp = await searchParams;
+
+  // Scope/permission/dictionary lookups are independent - fetch together
+  const [permissions, scopeDeptIds, departments] = await Promise.all([
+    getUserPermissions(),
+    getUserDepartmentIds(),
+    listDepartmentOptions()
+  ]);
+  const canWrite = permissions.has("driver.write");
 
   // Department scope: NULL = global (admins) sees the dept tabs; grants narrow
   // the roster to the account's departments
-  const scopeDeptIds = await getUserDepartmentIds();
-  const departments = await listDepartmentOptions();
   const visibleDepartments =
     scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
   const deptParam = firstValue(sp.dept) ?? "";

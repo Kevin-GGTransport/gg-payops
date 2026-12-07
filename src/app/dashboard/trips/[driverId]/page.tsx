@@ -16,9 +16,9 @@ import { fuel as fmtFuel, miles as fmtMiles, money, shortPeriod, todayIso } from
 import { defaultPeriod, periodLabel, periodOf, shiftPeriod } from "@/lib/period";
 import { getDriverById } from "@/lib/queries/drivers";
 import { activeOperationOptions } from "@/lib/queries/operations";
-import { activeLocationOptions } from "@/lib/queries/locations";
+import { activeLocationOptions, type LocationOption } from "@/lib/queries/locations";
 import { loadWageRules } from "@/lib/queries/wage-rules";
-import { resolveWageRule } from "@/lib/wage";
+import { resolveWageRule, type WageRulesIndex } from "@/lib/wage";
 import {
   driverPeriodTrips,
   periodPayTotals,
@@ -45,6 +45,9 @@ import { settleTripsIntoPeriod } from "../actions";
 import { ReadOnlyStatement } from "./read-only-statement";
 
 export const metadata: Metadata = { title: "周期工资单 · G&G PayOps" };
+
+/** Read-only fallback: no editing surface will ever read this index */
+const EMPTY_WAGE_RULES: WageRulesIndex = { byKey: {}, default: null };
 
 /** Fuel-editor error copy (the action redirects back with these codes) */
 const FUEL_ERRORS: Record<string, string> = {
@@ -162,16 +165,20 @@ export default async function DriverPeriodPage({
       driverPeriodTrips(period, driver.id),
       periodPayTotals(scopeDeptIds),
       getStatementByDriverPeriod(driver.id, period.start),
-      // Fuel-editor state dictionary
-      activeStateOptions(),
-      // Edit-dialog dictionaries (in-page client dialog, always mounted)
-      activeLocationOptions(),
-      loadWageRules(),
-      activeOperationOptions(),
+      // Every dictionary below feeds an editing surface (fuel editor, edit
+      // dialogs, copy-dialog pickers) - all of them render only for
+      // !readOnly viewers, so the fetches ride the same gate; the read-only
+      // sheet needs none of them
+      !readOnly ? activeStateOptions() : Promise.resolve([]),
+      !readOnly ? activeLocationOptions() : Promise.resolve<LocationOption[]>([]),
+      !readOnly
+        ? loadWageRules()
+        : Promise.resolve<WageRulesIndex>(EMPTY_WAGE_RULES),
+      !readOnly ? activeOperationOptions() : Promise.resolve([]),
       // Copy-dialog pickers (copy this draft statement onto another driver;
       // scoped to the account's departments like every picker)
-      activeDriverOptions(scopeDeptIds),
-      activeTruckOptions(scopeDeptIds),
+      !readOnly ? activeDriverOptions(scopeDeptIds) : Promise.resolve([]),
+      !readOnly ? activeTruckOptions(scopeDeptIds) : Promise.resolve([]),
       // Claim panel feed (unsettled legs of older frozen periods)
       !readOnly ? unsettledTripsForDriver(driver.id) : Promise.resolve([]),
       // Attendance day marks of this (driver, period) — the 全勤 checkboxes'

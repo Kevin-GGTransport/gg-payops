@@ -285,6 +285,11 @@ export async function listStatements(filter: {
   driverId?: string | null;
   /** NULL = global (no clause); non-empty = only those departments */
   departmentIds?: string[] | null;
+  /** Optional pagination (the global archive tab); the period rollup and the
+   *  single-driver card feed stay unpaginated - counts always cover the full
+   *  filter so the status tabs keep their numbers */
+  page?: number;
+  pageSize?: number;
 }) {
   const scope = [
     filter.period ? Prisma.sql` AND s.period_start = ${filter.period}::date` : Prisma.sql``,
@@ -301,11 +306,15 @@ export async function listStatements(filter: {
         ? Prisma.sql` AND s.status IN ('VERIFIED', 'DONE')`
         : Prisma.sql` AND s.status = ${filter.status}::pay.statement_status`;
 
+  const limit = filter.pageSize
+    ? Prisma.sql` LIMIT ${filter.pageSize} OFFSET ${(Math.max(filter.page ?? 1, 1) - 1) * filter.pageSize}`
+    : Prisma.empty;
   const [rows, counts] = await Promise.all([
     prisma.$queryRaw<GeneratedStatementListRow[]>`
       ${STATEMENT_LIST_SELECT}
       WHERE 1 = 1 ${scope[0]} ${scope[1]} ${scope[2]} ${scope[3]} ${statusClause}
       ORDER BY s.period_start DESC, d.full_name
+      ${limit}
     `,
     prisma.$queryRaw<StatementStatusCounts[]>`
       SELECT count(*)::int AS total,

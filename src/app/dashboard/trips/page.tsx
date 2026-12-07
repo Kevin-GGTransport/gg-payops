@@ -18,30 +18,18 @@ import { listOperationTypes } from "@/lib/queries/operations";
 import { listTrips } from "@/lib/queries/trips";
 import { activeDriverOptions } from "@/lib/queries/drivers";
 import { listDepartmentOptions } from "@/lib/queries/departments";
-import { activeLocationOptions } from "@/lib/queries/locations";
+import { activeLocationOptions, type LocationOption } from "@/lib/queries/locations";
 import { loadWageRules } from "@/lib/queries/wage-rules";
+import type { WageRulesIndex } from "@/lib/wage";
+import { ListPager, parsePageParam } from "@/components/list-pager";
 import { TripsTable } from "./trips-table";
 
 export const metadata: Metadata = { title: "行程台账 · G&G PayOps" };
 
 const PAGE_SIZE = 20;
 
-function intFromParam(value: string | undefined) {
-  const n = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(n) && n >= 1 ? n : 1;
-}
-
-/** Page number window: list all when few pages, otherwise collapse to 1 ... current +/-1 ... last */
-function pageWindow(page: number, totalPages: number): Array<number | "…"> {
-  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
-  const middle = [page - 1, page, page + 1].filter(p => p > 1 && p < totalPages);
-  const items: Array<number | "…"> = [1];
-  if (middle[0] !== undefined && middle[0] > 2) items.push("…");
-  items.push(...middle);
-  if (middle.length > 0 && middle[middle.length - 1] < totalPages - 1) items.push("…");
-  items.push(totalPages);
-  return items;
-}
+/** Read-only fallback: no edit dialog will ever read this index */
+const EMPTY_WAGE_RULES: WageRulesIndex = { byKey: {}, default: null };
 
 export default async function TripsPage({
   searchParams
@@ -66,21 +54,26 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
   const q = (firstValue(sp.q) ?? "").trim();
   const dateFrom = dateParam(firstValue(sp.from));
   const dateTo = dateParam(firstValue(sp.to));
-  const page = intFromParam(firstValue(sp.page));
+  const page = parsePageParam(firstValue(sp.page));
   const saved = firstValue(sp.saved) === "1";
   // Batch-delete refusal (frozen legs inside a driver-confirmed snapshot)
   const legLocked = firstValue(sp.error) === "leg_locked";
 
   // Driver-linked accounts are pinned to their own legs (URL params ignored);
-  // they also lack the entry powers, so edit/delete/batch stay hidden
-  const scopedDriverId = await getLinkedDriverId();
-  const canWrite = (await getUserPermissions()).has("trip.write");
+  // they also lack the entry powers, so edit/delete/batch stay hidden.
+  // Scope/permission/dictionary lookups are independent - fetch together
+  const [scopedDriverId, permissions, scopeDeptIds, departments, operations] = await Promise.all([
+    getLinkedDriverId(),
+    getUserPermissions(),
+    getUserDepartmentIds(),
+    listDepartmentOptions(),
+    listOperationTypes()
+  ]);
+  const canWrite = permissions.has("trip.write");
 
   // Department scope: NULL = global (admins); grants narrow everything below.
   // Driver-linked accounts skip the department filter entirely - their single
   // driver scope is already strictly narrower and must stay complete
-  const scopeDeptIds = await getUserDepartmentIds();
-  const departments = await listDepartmentOptions();
   const visibleDepartments =
     scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
   const deptParam = firstValue(sp.dept) ?? "";
@@ -104,7 +97,6 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
 
   // Dictionary-driven filter: any known code validates from the URL (a
   // deactivated one still filters history); the dropdown offers ACTIVE rows
-  const operations = await listOperationTypes();
   const knownCodes = new Set(operations.map(o => o.code));
   const operationParam = firstValue(sp.operation);
   const operation =
@@ -139,9 +131,10 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
       page,
       pageSize: PAGE_SIZE
     }),
-    // Edit-dialog dictionaries (in-page client dialog, always mounted)
-    activeLocationOptions(),
-    loadWageRules()
+    // Edit-dialog dictionaries (lazily-imported client dialog); read-only
+    // viewers never open it, so the fetches ride the canWrite gate
+    canWrite ? activeLocationOptions() : Promise.resolve<LocationOption[]>([]),
+    canWrite ? loadWageRules() : Promise.resolve<WageRulesIndex>(EMPTY_WAGE_RULES)
   ]);
   const total = trips.total;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -291,23 +284,11 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
             </span>
           </div>
           {totalPages > 1 && (
-            <nav className="pager" aria-label="分页">
-              {page > 1 && <Link href={`/dashboard/trips?${queryWith({ page: page - 1 })}`} aria-label="上一页">‹</Link>}
-              {pageWindow(page, totalPages).map((item, i) =>
-                item === "…" ? (
-                  <span key={`gap-${i}`} className="pager-gap">…</span>
-                ) : (
-                  <Link
-                    key={item}
-                    href={`/dashboard/trips?${queryWith({ page: item })}`}
-                    {...(item === page ? { "aria-current": "page" as const, className: "on" } : {})}
-                  >
-                    {item}
-                  </Link>
-                )
-              )}
-              {page < totalPages && <Link href={`/dashboard/trips?${queryWith({ page: page + 1 })}`} aria-label="下一页">›</Link>}
-            </nav>
+            <ListPager
+              page={page}
+              totalPages={totalPages}
+              href={p => `/dashboard/trips?${queryWith({ page: p })}`}
+            />
           )}
         </div>
       </section>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
 import { PeriodPicker } from "@/components/period-picker";
@@ -19,10 +20,13 @@ import { activeDriverOptions } from "@/lib/queries/drivers";
 import { activeTruckOptions } from "@/lib/queries/trucks";
 import { listDepartmentOptions } from "@/lib/queries/departments";
 import { FilterSelect } from "@/components/filter-select";
+import { ListPager, parsePageParam } from "@/components/list-pager";
 import { StatementsTable } from "./statements-table";
 import { StatementCards } from "./statement-cards";
 
 export const metadata: Metadata = { title: "工资单 · G&G PayOps" };
+
+const ARCHIVE_PAGE_SIZE = 20;
 
 const STATUS_TABS = [
   { key: "all", label: "全部" },
@@ -46,18 +50,21 @@ export default async function PayrollPage({
   const sp = await searchParams;
 
   // Driver-linked accounts see only their own sheets; write powers come from
-  // live permissions (button hiding is convenience, actions re-check)
-  const scopedDriverId = await getLinkedDriverId();
+  // live permissions (button hiding is convenience, actions re-check);
+  // scope/permission/dictionary lookups are independent - fetch together
+  const [scopedDriverId, permissions, scopeDeptIds, departments] = await Promise.all([
+    getLinkedDriverId(),
+    getUserPermissions(),
+    getUserDepartmentIds(),
+    listDepartmentOptions()
+  ]);
   const scoped = scopedDriverId !== null;
-  const permissions = await getUserPermissions();
   const canVerify = permissions.has("payroll.write");
   const canConfirm = permissions.has("payroll.confirm");
 
   // Department scope: NULL = global (admins); grants narrow every query below.
   // Driver-linked accounts skip the department filter - their single-driver
   // scope is already strictly narrower and must stay complete
-  const scopeDeptIds = await getUserDepartmentIds();
-  const departments = await listDepartmentOptions();
   const visibleDepartments =
     scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
   const deptParam = firstValue(sp.dept) ?? "";
@@ -85,6 +92,12 @@ export default async function PayrollPage({
   const q = (firstValue(sp.q) ?? "").trim();
   const periodParam = (firstValue(sp.period) ?? "").trim();
   const period = /^\d{4}-\d{2}-\d{2}$/.test(periodParam) ? periodParam : null;
+
+  // The global archive paginates (drivers x weeks grows forever); a single
+  // driver's own archive stays whole - the phone cards reuse its rows and
+  // one driver's history stays small
+  const page = parsePageParam(firstValue(sp.page));
+  const paginatedArchive = view === "all" && !scopedDriverId;
 
   const baseParams = new URLSearchParams();
   if (view === "all") baseParams.set("view", "all");
@@ -117,7 +130,8 @@ export default async function PayrollPage({
           status: statusFromTab(firstValue(sp.status)),
           q,
           driverId: scopedDriverId,
-          departmentIds: effectiveDeptIds
+          departmentIds: effectiveDeptIds,
+          ...(paginatedArchive ? { page, pageSize: ARCHIVE_PAGE_SIZE } : {})
         })
       : Promise.resolve(null),
     statementPeriodTotals(scopedDriverId, effectiveDeptIds),
@@ -137,6 +151,26 @@ export default async function PayrollPage({
   // archive -> archive); these locals keep the JSX free of non-null assertions
   const mergedRows = merged ?? [];
   const archiveRows = archive?.rows ?? [];
+
+  // The archive's pager drives off the unpaginated counts (tabs match the
+  // full filter, not the page); the label follows suit - a filtered page of
+  // 20 must not read as "20 张"
+  const archiveTotalPages = Math.max(1, Math.ceil(counts.total / ARCHIVE_PAGE_SIZE));
+
+  /** Archive view params + a page number (mirrors baseParams + status/q/dept) */
+  function archiveQueryWith(over: { page?: number } = {}) {
+    const params = new URLSearchParams(baseParams);
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (period) params.set("period", period);
+    const pageNo = over.page ?? 1;
+    if (pageNo > 1) params.set("page", String(pageNo));
+    return params;
+  }
+
+  // Statement deletes can empty the last archive page; fall back to page 1
+  if (paginatedArchive && archiveRows.length === 0 && page > 1) {
+    redirect(`/dashboard/payroll?${archiveQueryWith().toString()}`);
+  }
 
   const tabCount = (key: string) =>
     key === "all" ? counts.total : key === "DRAFT" ? counts.draft : counts.verified;
@@ -345,7 +379,7 @@ export default async function PayrollPage({
             </CleanForm>
           </div>
 
-          <LedgerPanel label={<>工资单档案<b>{archiveRows.length} 张</b></>}>
+          <LedgerPanel label={<>工资单档案<b>{counts.total} 张</b></>}>
             <StatementsTable
               statements={archiveRows}
               drivers={drivers}
@@ -361,6 +395,21 @@ export default async function PayrollPage({
               }
             />
           </LedgerPanel>
+          {paginatedArchive && (
+            <div className="table-foot">
+              <div className="foot-left">
+                <span>
+                  共 {counts.total} 条
+                  {archiveTotalPages > 1 ? ` · 第 ${page}/${archiveTotalPages} 页` : ""}
+                </span>
+              </div>
+              <ListPager
+                page={page}
+                totalPages={archiveTotalPages}
+                href={p => `/dashboard/payroll?${archiveQueryWith({ page: p }).toString()}`}
+              />
+            </div>
+          )}
         </section>
       )}
       </div>

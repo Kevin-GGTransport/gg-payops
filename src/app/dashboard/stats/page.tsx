@@ -42,9 +42,13 @@ export default async function StatsPage({
   await requirePermission("report.read");
   const sp = await searchParams;
 
+  // Scope and department dictionary are independent - fetch together
+  const [scopeDeptIds, departments] = await Promise.all([
+    getUserDepartmentIds(),
+    listDepartmentOptions()
+  ]);
+
   // Department scope: NULL = global (admins); grants narrow every stat below
-  const scopeDeptIds = await getUserDepartmentIds();
-  const departments = await listDepartmentOptions();
   const visibleDepartments =
     scopeDeptIds === null ? departments : departments.filter(d => scopeDeptIds.includes(d.id));
   const deptParam = firstValue(sp.dept) ?? "";
