@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, getUserDepartmentIds } from "@/lib/permissions";
-import { fuelSubsidyRateForDriver } from "@/lib/queries/wage-rules";
+import { fuelSubsidyRatesForDrivers } from "@/lib/queries/wage-rules";
 import { calcFuelSubsidy } from "@/lib/wage";
 import type { DriverType } from "@/lib/labels";
 import { resolveEndpointIds } from "@/lib/locations";
@@ -421,11 +421,8 @@ export async function addTripsBatch(formData: FormData) {
   // Owner fuel subsidy rate follows each driver's department's ACTIVE version
   // server-side (the client strip is display-only; the stored snapshot is
   // authoritative). With per-department wage versions there is no single
-  // ACTIVE rate anymore - resolve per submitted driver.
-  const fuelRatesByDriver = new Map<string, number>();
-  for (const driverId of snapDriverIds) {
-    fuelRatesByDriver.set(driverId, await fuelSubsidyRateForDriver(driverId));
-  }
+  // ACTIVE rate anymore - resolve per submitted driver, one batched query.
+  const fuelRatesByDriver = await fuelSubsidyRatesForDrivers(snapDriverIds);
   const snapTruckIds = [
     ...new Set(active.map(g => groups[g].truckId).filter(Boolean))
   ];

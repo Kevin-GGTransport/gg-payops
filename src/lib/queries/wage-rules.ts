@@ -316,3 +316,28 @@ export async function fuelSubsidyRateForDriver(driverId: string): Promise<number
   `;
   return rows[0]?.rate ? Number(rows[0].rate) : 0;
 }
+
+/**
+ * Batch twin of fuelSubsidyRateForDriver: one roundtrip resolves every
+ * submitted driver (entry batches and dirty-leg loops used to pay one
+ * sequential query per driver). Same resolution SQL, keyed by driver id
+ * as text; drivers absent from ops.drivers simply have no map entry.
+ */
+export async function fuelSubsidyRatesForDrivers(
+  driverIds: string[]
+): Promise<Map<string, number>> {
+  const ids = [...new Set(driverIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await prisma.$queryRaw<Array<{ id: string; rate: string | null }>>`
+    SELECT d.id::text AS id,
+           COALESCE(dept_v.fuel_subsidy_rate, global_v.fuel_subsidy_rate)::text AS rate
+    FROM ops.drivers d
+    LEFT JOIN pay.wage_rule_versions dept_v
+      ON dept_v.status = 'ACTIVE' AND dept_v.department_id = d.department_id
+     AND COALESCE(dept_v.vehicle_class, '') = ''
+    LEFT JOIN pay.wage_rule_versions global_v
+      ON global_v.status = 'ACTIVE' AND global_v.department_id IS NULL
+    WHERE d.id IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::bigint`))})
+  `;
+  return new Map(rows.map(r => [r.id, r.rate ? Number(r.rate) : 0]));
+}

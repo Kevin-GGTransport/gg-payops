@@ -72,15 +72,18 @@ async function applyTripUpdate(
   /** Field-name prefix: "" for the dialog, `leg_<id>_` for inline ledger rows */
   prefix: string,
   validOperations: Set<string>,
-  /** Batch callers pass a shared transaction + pre-resolved endpoints */
+  /** Batch callers pass a shared transaction + pre-resolved endpoints +
+   *  the sheet driver's pre-resolved fuel-subsidy rate (same driver for
+   *  every dirty leg, so one resolution serves the whole loop) */
   options?: {
     tx?: Prisma.TransactionClient;
     endpointIds?: Map<string, string>;
+    fuelSubsidyRate?: number;
   }
 ): Promise<StatementRef[]> {
   const rawOperation = str(formData, `${prefix}operation`);
   // Fuel subsidy rate follows the driver's department's ACTIVE version
-  const fuelSubsidyRate = await fuelSubsidyRateForDriver(current.driver_id);
+  const fuelSubsidyRate = options?.fuelSubsidyRate ?? (await fuelSubsidyRateForDriver(current.driver_id));
 
   // Bare endpoint text goes through the txt: protocol (existing code matches,
   // unknown text find-or-creates an OTHER location)
@@ -427,7 +430,8 @@ export async function saveStatementSheet(formData: FormData) {
         refs.push(
           ...(await applyTripUpdate(id, current, formData, `leg_${id}_`, validOperations, {
             tx,
-            endpointIds
+            endpointIds,
+            fuelSubsidyRate: sheetFuelSubsidyRate
           }))
         );
       }
