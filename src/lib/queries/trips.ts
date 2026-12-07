@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { DriverType, OperationType } from "@/lib/labels";
-import type { Period } from "@/lib/period";
+import { defaultPeriod, shiftPeriod, type Period } from "@/lib/period";
 import { departmentScopeClause } from "@/lib/queries/departments";
 
 export type TripRow = {
@@ -79,7 +79,12 @@ const TRIP_SELECT = Prisma.sql`
   LEFT JOIN ops.locations o ON o.id = t.to_location_id
 `;
 
-export type TripListRow = TripRow & { total: number };
+/** Paginated ledger page: rows plus the filter's total row count (drives
+ *  the pager). Split from the old single window-function query - computing
+ *  total via count(*) OVER () forced the locked EXISTS probe onto EVERY
+ *  filtered row before LIMIT could trim; now the probe runs on the page's
+ *  ≤pageSize rows only, and the count query drops the whole target list. */
+export type TripListPage = { rows: TripRow[]; total: number };
 
 /** Editable projection of one trip (powers the edit dialog) */
 export type TripEditRow = {
@@ -161,7 +166,7 @@ export async function getTripsByIds(ids: string[]): Promise<TripEditRow[]> {
   `;
 }
 
-/** Trip ledger: filter by date range, drivers, operation, keyword; paginated, each row carries window total */
+/** Trip ledger: filter by date range, drivers, operation, keyword; paginated */
 export async function listTrips(filter: {
   driverIds?: string[];
   operation?: OperationType;
@@ -172,7 +177,7 @@ export async function listTrips(filter: {
   pageSize?: number;
   /** NULL = global (no clause); non-empty = only those departments */
   departmentIds?: string[] | null;
-}): Promise<TripListRow[]> {
+}): Promise<TripListPage> {
   const clauses: Prisma.Sql[] = [];
   if (filter.dateFrom) clauses.push(Prisma.sql`t.trip_date >= ${filter.dateFrom}::date`);
   if (filter.dateTo) clauses.push(Prisma.sql`t.trip_date <= ${filter.dateTo}::date`);
@@ -203,15 +208,27 @@ export async function listTrips(filter: {
   const limit = filter.pageSize
     ? Prisma.sql` LIMIT ${filter.pageSize} OFFSET ${(Math.max(filter.page ?? 1, 1) - 1) * filter.pageSize}`
     : Prisma.empty;
-  return prisma.$queryRaw<TripListRow[]>`
-    SELECT * FROM (
-      SELECT list.*, count(*) OVER ()::int AS total FROM (
-        ${TRIP_SELECT}${where}
-      ) list
-    ) page
-    ORDER BY page.trip_date DESC, page.driver_name, page.created_at
-    ${limit}
-  `;
+  // The keyword clause reads f./o. codes, so the count query only pays for
+  // the location joins when a keyword is set
+  const countJoins = filter.q
+    ? Prisma.sql`
+      LEFT JOIN ops.locations f ON f.id = t.from_location_id
+      LEFT JOIN ops.locations o ON o.id = t.to_location_id`
+    : Prisma.empty;
+  const [rows, totals] = await Promise.all([
+    prisma.$queryRaw<TripRow[]>`
+      ${TRIP_SELECT}${where}
+      ORDER BY t.trip_date DESC, t.driver_name, t.created_at
+      ${limit}
+    `,
+    prisma.$queryRaw<Array<{ total: number }>>`
+      SELECT count(*)::int AS total
+      FROM pay.trips t
+      JOIN ops.drivers d ON d.id = t.driver_id
+      ${countJoins}${where}
+    `
+  ]);
+  return { rows, total: totals[0]?.total ?? 0 };
 }
 
 export type DriverPeriodTripRow = {
@@ -356,29 +373,31 @@ export async function driverPeriodTrips(period: Period, driverId: string) {
     LEFT JOIN ops.locations f ON f.id = t.from_location_id
     LEFT JOIN ops.locations o ON o.id = t.to_location_id
     WHERE t.driver_id = ${driverId}::bigint
-      AND COALESCE(t.settle_date, t.trip_date) >= ${period.start}::date
-      AND COALESCE(t.settle_date, t.trip_date) <= ${period.end}::date
+      AND t.settle_effective_date >= ${period.start}::date
+      AND t.settle_effective_date <= ${period.end}::date
     ORDER BY t.trip_date, t.sort_order NULLS LAST, t.id
   `;
 }
 
 /**
- * Wage totals keyed by period start (Sat~Fri) across all history —
- * small dataset, powers the period picker's per-period wage column.
- * Keys off the settlement override so claimed legs count in their paying
- * period.
+ * Wage totals keyed by period start (Sat~Fri), bounded to the recent window
+ * (default period and 7 back) — powers the period picker's per-period wage
+ * column; older picker months degrade to no hint instead of an unbounded
+ * all-history scan on every detail-page view. Keys off the settlement
+ * override so claimed legs count in their paying period.
  */
 export async function periodPayTotals(departmentIds?: string[] | null) {
   const deptClause = departmentScopeClause(departmentIds ?? null, Prisma.sql`d.department_id`);
+  const since = shiftPeriod(defaultPeriod(), -7).start;
   const rows = await prisma.$queryRaw<Array<{ period_start: string; legs: number; pay: string }>>`
-    SELECT (COALESCE(t.settle_date, t.trip_date)
-            - ((extract(dow from COALESCE(t.settle_date, t.trip_date)) + 1) % 7) * interval '1 day')::date::text
+    SELECT (t.settle_effective_date
+            - ((extract(dow from t.settle_effective_date) + 1) % 7) * interval '1 day')::date::text
              AS period_start,
            count(*)::int AS legs,
            COALESCE(SUM(t.pay_amount), 0)::text AS pay
     FROM pay.trips t
     JOIN ops.drivers d ON d.id = t.driver_id
-    WHERE 1 = 1 ${deptClause}
+    WHERE t.settle_effective_date >= ${since}::date ${deptClause}
     GROUP BY 1
   `;
   return Object.fromEntries(

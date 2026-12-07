@@ -143,7 +143,7 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
     activeLocationOptions(),
     loadWageRules()
   ]);
-  const total = trips[0]?.total ?? 0;
+  const total = trips.total;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   /** Serialize current filters + a page number into list URL params */
@@ -161,7 +161,7 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
   }
 
   // After deletes the page may overflow (e.g. last page emptied); fall back to page 1
-  if (trips.length === 0 && page > 1) {
+  if (trips.rows.length === 0 && page > 1) {
     redirect(`/dashboard/trips?${queryWith().toString()}`);
   }
 
@@ -272,7 +272,7 @@ async function AllTripsView({ sp }: { sp: SearchParams }) {
       <section aria-label="行程台账">
         <LedgerPanel label={<>行程台账<b>{total} 段</b></>}>
           <TripsTable
-            trips={trips}
+            trips={trips.rows}
             returnTo={queryWith({ page }).toString()}
             showDepartment={scopeDeptIds === null || visibleDepartments.length > 1}
             edit={canWrite ? { locations, operations: operationOptions, wageRules } : undefined}
