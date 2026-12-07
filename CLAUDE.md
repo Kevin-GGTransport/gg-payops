@@ -33,9 +33,8 @@ pnpm db:studio        # Prisma Studio
 - **Tailwind CSS v4**（`@tailwindcss/postcss` + `tw-animate-css`）
 - **Radix UI**：avatar、checkbox、collapsible、dialog、dropdown-menu、label、popover、radio-group、scroll-area、select、separator、slot、tabs
 - **TanStack React Table v8**（数据表格）
-- **echarts 6**（图表/仪表盘可视化）
-- **TipTap 2.9**（富文本编辑器）+ **cmdk**（命令面板）
-- **React Hook Form v7** + **Zod v4**（表单与校验）
+- **cmdk**（命令面板）
+- **Zod v4**（校验）
 - **class-variance-authority** + **clsx** + **tailwind-merge**（样式工具）
 - **lucide-react**（图标库）
 - **Geist** + **Noto Sans SC**（字体）

@@ -67,9 +67,22 @@ export type EntryDraft = {
   groups: DraftGroup[];
 };
 
-function field(form: HTMLFormElement, name: string): string {
-  const el = form.elements.namedItem(name);
-  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value : "";
+/**
+ * One pass over the form's controls into a name→element map. Every name the
+ * draft reads is unique (positional g_<group>_row_<i>_<field> names; radio
+ * groups never share a read name), so first-wins storage matches
+ * namedItem() exactly - while replacing ~10 linear collection scans per row
+ * (namedItem walks the collection per call; big sheets made the debounced
+ * save quadratic) with one walk up front.
+ */
+function controlMap(form: HTMLFormElement): Map<string, HTMLInputElement | HTMLTextAreaElement> {
+  const map = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
+  for (const el of form.elements) {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      if (!map.has(el.name)) map.set(el.name, el);
+    }
+  }
+  return map;
 }
 
 /** A row carries user content when anything beyond the auto-filled date is set */
@@ -85,12 +98,14 @@ export function collectDraftFromDOM(
   form: HTMLFormElement,
   meta: { activeIndex: number; periodStart: string }
 ): EntryDraft | null {
-  const groupCount = Number.parseInt(field(form, "group_count"), 10) || 0;
+  const controls = controlMap(form);
+  const field = (name: string): string => controls.get(name)?.value ?? "";
+  const groupCount = Number.parseInt(field("group_count"), 10) || 0;
   const groups: DraftGroup[] = [];
   let anyContent = false;
 
   for (let g = 0; g < groupCount && g < MAX_GROUPS; g++) {
-    const rowCount = Number.parseInt(field(form, `g_${g}_row_count`), 10) || 0;
+    const rowCount = Number.parseInt(field(`g_${g}_row_count`), 10) || 0;
     const rows: DraftRow[] = [];
     // Effective date of the row above: dropped echoes keep following it, so
     // comparisons run against this chain value, not the stored (maybe dropped)
@@ -98,20 +113,20 @@ export function collectDraftFromDOM(
     let chainDate: string | undefined;
     for (let i = 0; i < rowCount && i < MAX_ROWS_PER_GROUP; i++) {
       const p = `g_${g}_row_${i}_`;
-      const payInput = form.elements.namedItem(`${p}pay_amount`);
+      const payInput = controls.get(`${p}pay_amount`);
       // Manual-wage marker lives on the hint inside the same row's <tr>
-      const isManual =
-        payInput instanceof HTMLInputElement &&
-        Boolean(payInput.closest("tr")?.querySelector("[data-manual-pay]"));
+      const isManual = payInput
+        ? Boolean(payInput.closest("tr")?.querySelector("[data-manual-pay]"))
+        : false;
       const row: DraftRow = {
-        trip_date: field(form, `${p}trip_date`),
-        operation: field(form, `${p}operation`),
-        from: field(form, `${p}from_location`),
-        to: field(form, `${p}to_location`),
-        load_no: field(form, `${p}load_no`),
-        miles: field(form, `${p}miles`) || "0",
-        pay_amount: isManual ? field(form, `${p}pay_amount`) : "",
-        notes: field(form, `${p}notes`)
+        trip_date: field(`${p}trip_date`),
+        operation: field(`${p}operation`),
+        from: field(`${p}from_location`),
+        to: field(`${p}to_location`),
+        load_no: field(`${p}load_no`),
+        miles: field(`${p}miles`) || "0",
+        pay_amount: isManual ? field(`${p}pay_amount`) : "",
+        notes: field(`${p}notes`)
       };
       // Carried values must not survive as one-shot defaults: a restored row
       // treats a stored date/start as hand-set and stops following the leg
@@ -128,22 +143,22 @@ export function collectDraftFromDOM(
       if (rowHasContent(row)) anyContent = true;
       rows.push(row);
     }
-    const driverId = field(form, `g_${g}_driver_id`);
-    const truckId = field(form, `g_${g}_truck_id`);
+    const driverId = field(`g_${g}_driver_id`);
+    const truckId = field(`g_${g}_truck_id`);
     if (driverId || truckId) anyContent = true;
     // Fuel-section rows are plain named inputs under the same group prefix;
     // untouched reserve rows are dropped (restore reseeds the empty rows)
     const fuelRowCount =
-      Number.parseInt(field(form, `g_${g}_fuel_row_count`), 10) || 0;
+      Number.parseInt(field(`g_${g}_fuel_row_count`), 10) || 0;
     const fuelRows: DraftFuelRow[] = [];
     for (let i = 0; i < fuelRowCount && i < MAX_FUEL_ROWS_PER_GROUP; i++) {
       const p = `g_${g}_fuel_row_${i}_`;
       const fuelRow: DraftFuelRow = {
-        state: field(form, `${p}state_code`),
-        gallons: field(form, `${p}gallons`),
-        miles: field(form, `${p}miles`),
-        amount: field(form, `${p}amount`),
-        note: field(form, `${p}note`)
+        state: field(`${p}state_code`),
+        gallons: field(`${p}gallons`),
+        miles: field(`${p}miles`),
+        amount: field(`${p}amount`),
+        note: field(`${p}note`)
       };
       if (
         fuelRow.state ||
@@ -159,22 +174,22 @@ export function collectDraftFromDOM(
     // Fee-section rows: same plain-named-inputs contract (kind rides the
     // picker's hidden input); untouched reserve rows drop out
     const feeRowCount =
-      Number.parseInt(field(form, `g_${g}_fee_row_count`), 10) || 0;
+      Number.parseInt(field(`g_${g}_fee_row_count`), 10) || 0;
     const feeRows: DraftFeeRow[] = [];
     for (let i = 0; i < feeRowCount && i < MAX_FEE_ROWS_PER_GROUP; i++) {
       const p = `g_${g}_fee_row_${i}_`;
       const feeRow: DraftFeeRow = {
-        label: field(form, `${p}label`),
-        amount: field(form, `${p}amount`),
-        miles: field(form, `${p}miles`),
-        note: field(form, `${p}note`)
+        label: field(`${p}label`),
+        amount: field(`${p}amount`),
+        miles: field(`${p}miles`),
+        note: field(`${p}note`)
       };
       if (feeRow.label || feeRow.amount || feeRow.miles || feeRow.note) {
         feeRows.push(feeRow);
       }
     }
     if (feeRows.length > 0) anyContent = true;
-    const pkg = field(form, `g_${g}_pkg_state`);
+    const pkg = field(`g_${g}_pkg_state`);
     groups.push({ driverId, truckId, rows, pkg: pkg || undefined, fuelRows, feeRows });
   }
 
