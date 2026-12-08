@@ -34,6 +34,7 @@ pnpm db:studio        # Prisma Studio
 - **Radix UI**：avatar、checkbox、collapsible、dialog、dropdown-menu、label、popover、radio-group、scroll-area、select、separator、slot、tabs
 - **TanStack React Table v8**（数据表格）
 - **cmdk**（命令面板）
+- **recharts v3**（图表，shadcn chart.tsx 封装，仅数据统计页）
 - **Zod v4**（校验）
 - **class-variance-authority** + **clsx** + **tailwind-merge**（样式工具）
 - **lucide-react**（图标库）

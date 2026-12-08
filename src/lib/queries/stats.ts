@@ -60,18 +60,43 @@ export type LoadAllocationRow = {
   loadNo: string;
   /** Mileage share within the trip, e.g. "30.0%" */
   share: string;
+  /** Phase-1 allocation: the load's slice of its own trip's miles/pay */
+  tripMiles: string;
+  tripPay: string;
+  /** Phase-2 spread-in: this load's slice of the driver's pure-empty trips */
+  emptyMiles: string;
+  emptyPay: string;
+  /** Final figures shown in the table: tripMiles + emptyMiles (pay likewise) */
   miles: string;
   payAmount: string;
   /** Trip never closed back at a BASE location - numbers stay hidden */
   unreturned: boolean;
 };
 
+/** One pure-empty trip (no Load# at all) of the 02 附 table */
+export type EmptyRunRow = {
+  driverId: string;
+  driverName: string;
+  tripDate: string;
+  tripNo: number;
+  miles: string;
+  pay: string;
+  status: "已摊入" | "未回 Base" | "无货单可摊";
+};
+
 export type LoadAllocations = {
   rows: LoadAllocationRow[];
+  emptyRows: EmptyRunRow[];
   /** Base-departure trips this period, loadless ones included */
   tripCount: number;
-  /** Trips with loads but no Base return (rows carry the marker) */
+  /** Trips (loaded or pure-empty) that never returned to Base */
   unreturnedCount: number;
+  /** Pure-empty miles/pay actually spread into loads this period */
+  pooledMiles: string;
+  pooledPay: string;
+  /** Pure-empty miles/pay with no load to absorb them (all-empty drivers) */
+  undistributedMiles: string;
+  undistributedPay: string;
 };
 
 /**
@@ -92,19 +117,31 @@ function parseLoads(raw: string | null): string[] {
 const round2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
- * 02 按趟分摊至 Load #: the reference workbook's allocation, fleet-wide.
+ * 02 按趟分摊至 Load #: the reference workbook's allocation, fleet-wide,
+ * in two phases.
  *
- * A trip (趟) runs from a BASE-departure leg until the chain reaches Base
- * again - legs join while the previous leg's destination feeds the next
- * leg's origin and that destination is not Base, across day boundaries.
- * Each leg's miles split equally across the Load#s it carries; a Load#
- * spanning several legs of the same trip accumulates its weights. A load's
- * share = its accumulated weight / the trip's total weight (loadless
- * BOBTAIL/EMPTY legs carry no weight). Allocated miles/pay = whole-trip
- * totals x share, the trip's last load eating the rounding residual so
- * each trip sums to exactly its totals. Trips that never return to Base
- * keep their rows but show 未回 Base instead of numbers; legs that break
- * the chain without departing Base are dropped, like the sheet's H=0 rows.
+ * Phase 1 (per trip): a trip (趟) runs from a BASE-departure leg until the
+ * chain reaches Base again - legs join while the previous leg's destination
+ * feeds the next leg's origin and that destination is not Base, across day
+ * boundaries. Each leg's miles split equally across the Load#s it carries;
+ * a Load# spanning several legs of the same trip accumulates its weights.
+ * A load's share = its accumulated weight / the trip's total weight
+ * (loadless BOBTAIL/EMPTY legs carry no weight). Allocated miles/pay =
+ * whole-trip totals x share, the trip's last load eating the rounding
+ * residual so each trip sums to exactly its totals. Trips that never
+ * return to Base keep their rows but show 未回 Base instead of numbers;
+ * legs that break the chain without departing Base are dropped, like the
+ * sheet's H=0 rows.
+ *
+ * Phase 2 (per driver, period-wide): pure-empty trips (no Load# anywhere,
+ * e.g. a standalone bobtail run) pool their miles/pay and spread them over
+ * the driver's closed-trip load rows in proportion to each row's Phase-1
+ * tripMiles/tripPay - the load's share of what it already carries, so the
+ * spread-in lands on the numbers the table shows. Miles and pay close
+ * independently (round2, last row in driver order eats the residual).
+ * Empty trips that never returned to Base stay out of the pool (未回 Base);
+ * a driver whose period is all-empty keeps the pool undistributed
+ * (无货单可摊) instead of vanishing it.
  */
 export async function periodLoadAllocations(
   period: Period,
@@ -128,8 +165,8 @@ export async function periodLoadAllocations(
     JOIN ops.drivers d ON d.id = t.driver_id
     LEFT JOIN ops.locations f ON f.id = t.from_location_id
     LEFT JOIN ops.locations o ON o.id = t.to_location_id
-    WHERE COALESCE(t.settle_date, t.trip_date) >= ${period.start}::date
-      AND COALESCE(t.settle_date, t.trip_date) <= ${period.end}::date
+    WHERE t.settle_effective_date >= ${period.start}::date
+      AND t.settle_effective_date <= ${period.end}::date
       ${deptClause}
     ORDER BY t.driver_id, t.trip_date, t.sort_order NULLS LAST, t.id
   `;
@@ -142,9 +179,13 @@ export async function periodLoadAllocations(
   }
 
   const rows: LoadAllocationRow[] = [];
+  const emptyRows: EmptyRunRow[] = [];
   let tripCount = 0;
   let unreturnedCount = 0;
-  let driverTripNo = 0;
+  let pooledMiles = 0;
+  let pooledPay = 0;
+  let undistributedMiles = 0;
+  let undistributedPay = 0;
 
   for (const driverLegs of byDriver.values()) {
     // Same day grouping + intra-day ordering the payroll detail shows
@@ -182,8 +223,15 @@ export async function periodLoadAllocations(
     }
     if (open) trips.push(open);
 
+    // Phase 2 bookkeeping: this driver's closed-trip load rows (in display
+    // order) and the pool their pure-empty trips feed into
+    const driverLoadRows: LoadAllocationRow[] = [];
+    let poolMiles = 0;
+    let poolPay = 0;
+    const driverEmptyRows: EmptyRunRow[] = [];
+
     // Ordinal counts every Base departure of this driver, loadless or not
-    driverTripNo = 0;
+    let driverTripNo = 0;
     for (const trip of trips) {
       tripCount += 1;
       driverTripNo += 1;
@@ -195,18 +243,40 @@ export async function periodLoadAllocations(
         const w = Number(leg.miles) / loads.length;
         for (const load of loads) weights.set(load, (weights.get(load) ?? 0) + w);
       }
-      if (weights.size === 0) continue; // loadless trip: no allocation rows
 
       const unreturned = !trip.some(l => l.to_type === "BASE");
+
+      if (weights.size === 0) {
+        // Pure-empty trip: closed ones pool for Phase 2, the rest just show
+        const m = round2(trip.reduce((acc, l) => acc + Number(l.miles), 0));
+        const p = round2(trip.reduce((acc, l) => acc + Number(l.pay_amount), 0));
+        const row: EmptyRunRow = {
+          driverId: trip[0].driver_id,
+          driverName: trip[0].driver_name ?? "—",
+          tripDate: trip[0].trip_date,
+          tripNo: driverTripNo,
+          miles: m.toString(),
+          pay: p.toString(),
+          status: unreturned ? "未回 Base" : "已摊入" // flipped below if it can't be
+        };
+        if (unreturned) unreturnedCount += 1;
+        else {
+          poolMiles = round2(poolMiles + m);
+          poolPay = round2(poolPay + p);
+        }
+        driverEmptyRows.push(row);
+        continue;
+      }
+
       if (unreturned) unreturnedCount += 1;
 
-      const tripMiles = trip.reduce((acc, l) => acc + Number(l.miles), 0);
-      const tripPay = trip.reduce((acc, l) => acc + Number(l.pay_amount), 0);
+      const tripMiles = round2(trip.reduce((acc, l) => acc + Number(l.miles), 0));
+      const tripPay = round2(trip.reduce((acc, l) => acc + Number(l.pay_amount), 0));
       const denom = [...weights.values()].reduce((acc, w) => acc + w, 0);
       const entries = [...weights.entries()];
 
-      let milesLeft = round2(tripMiles);
-      let payLeft = round2(tripPay);
+      let milesLeft = tripMiles;
+      let payLeft = tripPay;
       entries.forEach(([load, w], i) => {
         const share = denom > 0 ? w / denom : 1 / entries.length;
         // Last load takes the residual so the trip sums to its totals
@@ -214,19 +284,56 @@ export async function periodLoadAllocations(
         const pay = i === entries.length - 1 ? payLeft : round2(tripPay * share);
         milesLeft = round2(milesLeft - miles);
         payLeft = round2(payLeft - pay);
-        rows.push({
+        const row: LoadAllocationRow = {
           driverId: trip[0].driver_id,
           driverName: trip[0].driver_name ?? "—",
           tripDate: trip[0].trip_date,
           tripNo: driverTripNo,
           loadNo: load,
           share: `${(share * 100).toFixed(1)}%`,
+          tripMiles: miles.toString(),
+          tripPay: pay.toString(),
+          emptyMiles: "0",
+          emptyPay: "0",
           miles: miles.toString(),
           payAmount: pay.toString(),
           unreturned
-        });
+        };
+        rows.push(row);
+        // Unreturned trips keep their rows but never absorb the pool
+        if (!unreturned) driverLoadRows.push(row);
       });
     }
+
+    // Phase 2: spread the pool over this driver's closed-trip load rows,
+    // in proportion to the Phase-1 figures they already carry. Miles and
+    // pay close independently; the last row eats each residual.
+    if ((poolMiles > 0 || poolPay > 0) && driverLoadRows.length > 0) {
+      const base = driverLoadRows.reduce((acc, r) => acc + Number(r.tripMiles), 0);
+      const basePay = driverLoadRows.reduce((acc, r) => acc + Number(r.tripPay), 0);
+      let milesLeft = poolMiles;
+      let payLeft = poolPay;
+      driverLoadRows.forEach((row, i) => {
+        const sM = base > 0 ? Number(row.tripMiles) / base : 1 / driverLoadRows.length;
+        const sP = basePay > 0 ? Number(row.tripPay) / basePay : 1 / driverLoadRows.length;
+        const em = i === driverLoadRows.length - 1 ? milesLeft : round2(poolMiles * sM);
+        const ep = i === driverLoadRows.length - 1 ? payLeft : round2(poolPay * sP);
+        milesLeft = round2(milesLeft - em);
+        payLeft = round2(payLeft - ep);
+        row.emptyMiles = em.toString();
+        row.emptyPay = ep.toString();
+        row.miles = round2(Number(row.tripMiles) + em).toString();
+        row.payAmount = round2(Number(row.tripPay) + ep).toString();
+      });
+      pooledMiles = round2(pooledMiles + poolMiles);
+      pooledPay = round2(pooledPay + poolPay);
+    } else if (poolMiles > 0 || poolPay > 0) {
+      // All-empty driver: nowhere to spread, keep the cost visible
+      undistributedMiles = round2(undistributedMiles + poolMiles);
+      undistributedPay = round2(undistributedPay + poolPay);
+      for (const row of driverEmptyRows) row.status = "无货单可摊";
+    }
+    emptyRows.push(...driverEmptyRows);
   }
 
   // Fleet-wide display order: departure date, then driver, then trip
@@ -237,6 +344,21 @@ export async function periodLoadAllocations(
       a.driverName.localeCompare(b.driverName, "zh-Hans-CN") ||
       a.tripNo - b.tripNo
   );
+  emptyRows.sort(
+    (a, b) =>
+      a.tripDate.localeCompare(b.tripDate) ||
+      a.driverName.localeCompare(b.driverName, "zh-Hans-CN") ||
+      a.tripNo - b.tripNo
+  );
 
-  return { rows, tripCount, unreturnedCount };
+  return {
+    rows,
+    emptyRows,
+    tripCount,
+    unreturnedCount,
+    pooledMiles: pooledMiles.toString(),
+    pooledPay: pooledPay.toString(),
+    undistributedMiles: undistributedMiles.toString(),
+    undistributedPay: undistributedPay.toString()
+  };
 }

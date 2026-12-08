@@ -34,11 +34,16 @@
      只驱动小件描边（checkbox、日历单元格），恢复中性灰降噪 */
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.785 0.115 274.713);
-  --chart-2: oklch(0.585 0.233 277.117);
-  --chart-3: oklch(0.511 0.262 276.966);
-  --chart-4: oklch(0.457 0.24 277.023);
-  --chart-5: oklch(0.398 0.195 277.366);
+  /* 图表分类色板（dataviz 校验器通过：亮度带/色度地板/CVD 邻对 ΔE/常规视觉地板）。
+     语义约定：1=里程/载货（航线蓝）2=空驶（琥珀）3=工资（台账青）4/5=备用
+     6=「其余」桶去强调灰（非身份槽）。亮色 amber/steel 对纸面 <3:1 属已知 WARN，
+     relief = 每张图旁的表格视图。 */
+  --chart-1: #1b5f9e;
+  --chart-2: #d08a1f;
+  --chart-3: #0895a5;
+  --chart-4: #b4593c;
+  --chart-5: #6ba3dc;
+  --chart-6: #8b95a1;
   /* 舱单书脊：navy 底 + 白字 + 琥珀刻度（与旧 .rail 视觉一致） */
   --sidebar: #0c1f30;
   --sidebar-foreground: #cbd5e1;
@@ -69,11 +74,13 @@
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.785 0.115 274.713);
-  --chart-2: oklch(0.585 0.233 277.117);
-  --chart-3: oklch(0.511 0.262 276.966);
-  --chart-4: oklch(0.457 0.24 277.023);
-  --chart-5: oklch(0.398 0.195 277.366);
+  /* 暗色独立选阶（非亮色翻转），同序同语义，校验器通过（含对 #171717 纸面 ≥3:1） */
+  --chart-1: #4b8fc4;
+  --chart-2: #c98320;
+  --chart-3: #0f92a0;
+  --chart-4: #c06a4e;
+  --chart-5: #6b95d9;
+  --chart-6: #737b87;
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.623 0.214 259.815);
@@ -108,6 +115,7 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -275,6 +283,167 @@
 [data-slot="sidebar-wrapper"] {
   --sidebar-width: 232px !important;
   --sidebar-width-icon: 56px !important;
+}
+
+/* ==========================================================================
+   驾驶舱大屏（数据统计页 .cockpit 作用域）——全出血深色区
+   语义色变量在区内翻暗：shadcn 工具类（bg-card/border/text-muted…）与
+   recharts 轴/网格/tooltip 全部自动跟随，无需逐组件改样式
+   ========================================================================== */
+/* 铺满：直接摘掉滚动容器的内距（:has 现代浏览器可用），不用负 margin
+   与滚动条/滚动溢出打架；cockpit 自带内距 */
+.main:has(> .cockpit) {
+  padding: 0;
+}
+.main > .cockpit {
+  max-width: none;
+  margin: 0;
+}
+.cockpit {
+  position: relative;
+  min-height: 100%;
+  padding: 1rem 1.5rem 4rem;
+  color: #e9f2fc;
+  /* 区内翻暗：@theme inline 下工具类（text-foreground/bg-card/border…）
+     读的是底层变量，必须覆写 --foreground/--card 这一层；--color-* 镜像
+     仅供直接引用处。图表色板同覆（漏掉会让图吃亮色板发闷） */
+  --background: #0a1424;
+  --foreground: #e9f2fc;
+  --card: rgb(16 35 59 / 88%);
+  --card-foreground: #e9f2fc;
+  --popover: #0e2138;
+  --popover-foreground: #e9f2fc;
+  --muted: rgb(130 180 230 / 10%);
+  --muted-foreground: #b9d0e8;
+  --border: rgb(120 170 225 / 28%);
+  --input: rgb(120 170 225 / 30%);
+  --chart-1: #5aa8dc;
+  --chart-2: #e79a2f;
+  --chart-3: #1fb0bc;
+  --chart-4: #d07a5e;
+  --chart-5: #85abd9;
+  --chart-6: #8b95a3;
+  --color-background: #0a1424;
+  --color-foreground: #e9f2fc;
+  --color-card: rgb(16 35 59 / 88%);
+  --color-card-foreground: #e9f2fc;
+  --color-popover: #0e2138;
+  --color-popover-foreground: #e9f2fc;
+  --color-muted: rgb(130 180 230 / 10%);
+  --color-muted-foreground: #b9d0e8;
+  --color-border: rgb(120 170 225 / 28%);
+  --color-line: rgb(126 176 226 / 26%);
+  background:
+    radial-gradient(1100px 460px at 50% -8%, rgb(56 189 248 / 14%), transparent 62%),
+    linear-gradient(180deg, #081120 0%, #0a1729 58%, #081120 100%);
+}
+/* 品牌色（route 等）在 @theme inline 里是字面量，无法用变量覆盖——
+   舱内链接/箭头显式换亮青，保证深底可读 */
+.cockpit a {
+  color: #7cc7ff;
+}
+.cockpit .filter-actions a {
+  color: #6fc0f5;
+}
+.cockpit .filter-actions a:hover {
+  color: #9ad4fb;
+}
+.cockpit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgb(126 176 226 / 4%) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(126 176 226 / 4%) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+.cockpit > * {
+  position: relative;
+}
+
+/* 面板 chrome：深色玻璃 + 四角括号。只做皮肤（边框/背景/阴影），不做
+   布局——display 一律交给使用处的 Tailwind 工具类，避免无层 CSS 压过
+   utilities。多重背景首个在最上层：括角在前、玻璃底在后。
+   台账 .panel 在舱内共享同一皮肤 → 表格自然融入大屏 */
+.cv-panel,
+.cockpit .panel {
+  --cv-bracket: rgb(125 211 252 / 90%);
+  position: relative;
+  border: 1px solid rgb(96 165 250 / 18%);
+  background:
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(var(--cv-bracket), var(--cv-bracket)),
+    linear-gradient(180deg, rgb(19 43 72 / 92%), rgb(11 25 43 / 94%));
+  background-repeat: no-repeat;
+  background-size:
+    14px 2px, 14px 2px, 2px 14px, 2px 14px,
+    14px 2px, 14px 2px, 2px 14px, 2px 14px,
+    100% 100%;
+  background-position:
+    0 0, 100% 0, 0 0, 0 100%,
+    100% 100%, 0 100%, 100% 0, 100% 100%,
+    0 0;
+  box-shadow: inset 0 0 28px rgb(23 66 110 / 22%);
+}
+.cv-title,
+.cockpit .panel-cap {
+  @apply flex items-center justify-between gap-3 px-3 py-2 text-[11px] font-semibold tracking-[0.1em];
+  color: #7cc7ff;
+}
+.cv-title::before,
+.cockpit .panel-cap::before {
+  content: "";
+  @apply mr-1 inline-block h-1.5 w-1.5 shrink-0 rotate-45;
+  background: #38bdf8;
+}
+.cv-title b,
+.cockpit .panel-cap b {
+  @apply font-normal tracking-normal;
+  color: var(--color-muted-foreground);
+}
+/* 舱内台账表格：数据网格质感（青字头、细蓝行线），保持 roster 语义 */
+.cockpit .roster th {
+  background: rgb(126 176 226 / 7%);
+  color: #7cc7ff;
+}
+.cockpit .zone-head {
+  color: #7cc7ff;
+}
+
+/* KPI 大数字：mono + 青光/琥珀光 */
+.cv-kpi {
+  @apply flex items-center gap-3 px-4 py-3;
+}
+.cv-kpi-icon {
+  @apply grid h-9 w-9 shrink-0 place-items-center rounded-sm;
+  color: #38bdf8;
+  background: rgb(56 189 248 / 10%);
+  border: 1px solid rgb(56 189 248 / 22%);
+}
+.cv-kpi-value {
+  @apply font-mono text-[26px] leading-none tabular-nums;
+  color: #eaf5ff;
+  text-shadow: 0 0 16px rgb(56 189 248 / 35%);
+}
+.cv-kpi-value em {
+  @apply not-italic text-sm;
+  color: var(--color-muted-foreground);
+}
+.cv-kpi-hot .cv-kpi-value,
+.cv-kpi-hot .cv-kpi-icon {
+  color: #f5b95c;
+  text-shadow: 0 0 16px rgb(231 154 47 / 40%);
+}
+.cv-kpi-hot .cv-kpi-icon {
+  background: rgb(231 154 47 / 10%);
+  border-color: rgb(231 154 47 / 26%);
 }
 
 /* 统一钢印圆角：菜单行、分组标签、触发钮都走 3px（与徽章 rounded-[3px] 同语言） */
@@ -481,6 +650,25 @@
 }
 .table-wrap {
   @apply overflow-x-auto;
+}
+/* 驾驶舱等高卡：表体定高内部滚动、表头吸顶——短表也占满同样高度，
+   同区卡片底边严格对齐 */
+.panel-fixed .table-wrap {
+  height: 21rem;
+  overflow: auto;
+}
+.panel-fixed thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+/* 分区眉题：驾驶舱「仪表区 / 台账区」的分隔（细线跟随，编码读取次序） */
+.zone-head {
+  @apply mt-5 mb-2 flex items-center gap-3 text-[11px] font-semibold tracking-[0.14em] text-muted-foreground;
+}
+.zone-head::after {
+  content: "";
+  @apply h-px flex-1 bg-line;
 }
 table {
   @apply w-full border-collapse font-mono text-sm tabular-nums;
