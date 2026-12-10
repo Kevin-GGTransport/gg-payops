@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { DriverTypeBadge, StatementStatusBadge } from "@/components/badges";
+import { Button } from "@/components/ui/button";
 import { LG_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import { StatusActionButton } from "@/components/status-action-button";
 import { fuel as fmtFuel, miles as fmtMiles, money, shortPeriod } from "@/lib/format";
@@ -26,6 +27,7 @@ export function StatementsTable({
   canCopy,
   /** Render the 部门 column (admin / multi-department accounts) */
   showDepartment = false,
+  dept,
   empty
 }: {
   statements: StatementListRow[];
@@ -37,6 +39,9 @@ export function StatementsTable({
   canConfirm: boolean;
   canCopy: boolean;
   showDepartment?: boolean;
+  /** Active department filter id: the 详情 link carries it so the sheet's
+      back-navigation returns to the same filtered list */
+  dept?: string;
   empty: string;
 }) {
   // Stable identity across client re-renders (toasts, dialogs): a fresh array
@@ -92,7 +97,7 @@ export function StatementsTable({
     {
       id: "trucks",
       header: "车号",
-      size: 96,
+      size: 84,
       meta: { cellClass: `mono ${LG_HIDDEN}`, headerClass: LG_HIDDEN },
       cell: ({ row }) => row.original.trucks || "—"
     },
@@ -114,13 +119,17 @@ export function StatementsTable({
       id: "miles",
       header: "里程 (mi)",
       size: 96,
+      // Numeric accessor so the header can sort (numeric strings from Prisma)
+      accessorFn: row => Number(row.total_miles),
+      sortingFn: "basic",
+      sortDescFirst: true,
       meta: { cellClass: "mono num", headerClass: "num" },
       cell: ({ row }) => fmtMiles(row.original.total_miles)
     },
     {
       id: "fuel_gal",
       header: "加油 (gal)",
-      size: 88,
+      size: 84,
       meta: { cellClass: "mono num", headerClass: "num" },
       // By-state rollup off fuel_detail (0 reads as the muted dash)
       cell: ({ row }) =>
@@ -129,7 +138,7 @@ export function StatementsTable({
     {
       id: "subsidy",
       header: "燃油补助",
-      size: 92,
+      size: 84,
       meta: { cellClass: "mono num", headerClass: "num" },
       cell: ({ row }) =>
         Number(row.original.total_fuel_subsidy) > 0 ? money(row.original.total_fuel_subsidy) : "—"
@@ -151,7 +160,12 @@ export function StatementsTable({
     {
       id: "pay",
       header: "本周期工资",
-      size: 116,
+      size: 112,
+      // Sort by the displayed main value: archived pay + fees (the cell's
+      // headline figure, not the archived-only column)
+      accessorFn: row => Number(row.total_pay) + Number(row.total_custom_fees),
+      sortingFn: "basic",
+      sortDescFirst: true,
       meta: { cellClass: "mono num strong", headerClass: "num" },
       // Main value = archived pay + fees (fees stay editable after confirm).
       // Two independent sub-lines may stack: the fee total and, on archived
@@ -195,7 +209,9 @@ export function StatementsTable({
     {
       id: "actions",
       header: "操作",
-      size: 112,
+      // Three xs buttons (详情 + 复制 + 核对) on one line: 3x40 + 2x10 gap
+      // + 24 cell padding, +4 slack
+      size: 168,
       enableResizing: false,
       meta: { cellClass: "actions" },
       // Legs editing lives on the detail sheet; verify and the driver
@@ -204,9 +220,21 @@ export function StatementsTable({
         const s = row.original;
         return (
           <>
-            <Link href={`/dashboard/trips/${s.driver_id}?period=${s.period_start}`}>
-              详情
-            </Link>
+            {/* Route blue (not the navy primary): the row's entry action
+                reads as a link-flavored button, distinct from the navy
+                status verbs (核对 / 司机确认) beside it */}
+            <Button
+              variant="default"
+              size="xs"
+              className="bg-route hover:bg-route/90"
+              asChild
+            >
+              <Link
+                href={`/dashboard/trips/${s.driver_id}?period=${s.period_start}${dept ? `&dept=${dept}` : ""}`}
+              >
+                详情
+              </Link>
+            </Button>
             {canVerify && s.id && s.status === "DRAFT" && s.leg_count > 0 && (
               <>
                 {canCopy && (
@@ -268,7 +296,7 @@ export function StatementsTable({
         );
       }
     }
-  ], [drivers, trucks, canVerify, canConfirm, canCopy, showDepartment]);
+  ], [drivers, trucks, canVerify, canConfirm, canCopy, showDepartment, dept]);
 
   const table = useRosterTable({
     data: statements,

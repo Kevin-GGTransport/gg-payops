@@ -14,6 +14,7 @@ import {
 } from "@/components/roster-drag";
 import { ComboboxField } from "@/components/combobox-field";
 import { ConfirmAction } from "@/components/confirm-action";
+import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/date-field";
 import { Input } from "@/components/ui/input";
 import { LocationPicker, type LocationOption } from "@/components/location-picker";
@@ -984,9 +985,14 @@ function DeleteLegButton({ legId, returnTo }: { legId: string; returnTo: string 
       confirmLabel="删除"
       pendingLabel="删除中…"
       trigger={props => (
-        <button {...props} className="linklike danger">
+        <Button
+          {...props}
+          variant="outline"
+          size="xs"
+          className="text-destructive hover:text-destructive"
+        >
           删除
-        </button>
+        </Button>
       )}
       onConfirm={async () => {
         const fd = new FormData();
@@ -1015,9 +1021,9 @@ function UnsettleLegButton({ legId, returnTo }: { legId: string; returnTo: strin
       confirmLabel="移出"
       pendingLabel="移出中…"
       trigger={props => (
-        <button {...props} className="linklike">
+        <Button {...props} variant="outline" size="xs">
           移出
-        </button>
+        </Button>
       )}
       onConfirm={async () => {
         const fd = new FormData();

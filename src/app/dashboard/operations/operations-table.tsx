@@ -6,6 +6,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 
 import { StatusPill } from "@/components/badges";
 import { ConfirmButton } from "@/components/confirm-button";
+import { Button } from "@/components/ui/button";
 import { inactiveRowClass, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import type { OperationTypeRow } from "@/lib/queries/operations";
@@ -74,7 +75,7 @@ export function OperationsTable({
     {
       id: "actions",
       header: "操作",
-      size: 170,
+      size: 168,
       enableResizing: false,
       meta: { cellClass: "actions" },
       cell: ({ row }) => {
@@ -88,7 +89,9 @@ export function OperationsTable({
         }
         return (
           <>
-            <Link href={`/dashboard/operations?edit=${op.id}`}>编辑</Link>
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/dashboard/operations?edit=${op.id}`}>编辑</Link>
+            </Button>
             {!op.is_system && (
               <form action={setOperationStatus}>
                 <input type="hidden" name="id" value={op.id} />
@@ -97,7 +100,7 @@ export function OperationsTable({
                   name="status"
                   value={op.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}
                 />
-                <SubmitButton className="linklike" pendingLabel="处理中…">
+                <SubmitButton variant="outline" size="xs" pendingLabel="处理中…">
                   {op.status === "ACTIVE" ? "停用" : "启用"}
                 </SubmitButton>
               </form>
@@ -107,7 +110,9 @@ export function OperationsTable({
                 <input type="hidden" name="id" value={op.id} />
                 <ConfirmButton
                   type="submit"
-                  className="linklike"
+                  variant="outline"
+                  size="xs"
+                  className="text-destructive hover:text-destructive"
                   title={`删除操作类型 ${op.code}（${op.label}）？`}
                   message="删除后不可恢复。"
                   danger

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { RoleBadge, StatusPill } from "@/components/badges";
+import { Button } from "@/components/ui/button";
 import { LG_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import type { AccountRow } from "@/lib/queries/accounts";
@@ -102,7 +103,7 @@ export function AccountsTable({
       {
         id: "actions",
         header: "操作",
-        size: 190,
+        size: 192,
         enableResizing: false,
         meta: { cellClass: "actions" },
         cell: ({ row }) => {
@@ -113,8 +114,12 @@ export function AccountsTable({
           const suffix = filterQuery ? `&${filterQuery}` : "";
           return (
             <>
-              <Link href={`/dashboard/accounts?edit=${account.id}${suffix}`}>编辑</Link>
-              <Link href={`/dashboard/accounts?reset=${account.id}${suffix}`}>重置密码</Link>
+              <Button variant="outline" size="xs" asChild>
+                <Link href={`/dashboard/accounts?edit=${account.id}${suffix}`}>编辑</Link>
+              </Button>
+              <Button variant="outline" size="xs" asChild>
+                <Link href={`/dashboard/accounts?reset=${account.id}${suffix}`}>重置密码</Link>
+              </Button>
               {account.id !== currentUserId && (
                 <form action={setAccountStatus}>
                   <input type="hidden" name="id" value={account.id} />
@@ -123,7 +128,7 @@ export function AccountsTable({
                     name="status"
                     value={account.is_active ? "INACTIVE" : "ACTIVE"}
                   />
-                  <SubmitButton className="linklike" pendingLabel="处理中…">
+                  <SubmitButton variant="outline" size="xs" pendingLabel="处理中…">
                     {account.is_active ? "停用" : "启用"}
                   </SubmitButton>
                 </form>

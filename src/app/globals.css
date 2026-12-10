@@ -273,9 +273,10 @@
 .main {
   @apply min-w-0 flex-1 overflow-y-auto p-6 pb-16 md:px-9;
 }
-/* Content column: centered and capped so wide ledgers stay readable on ultrawide */
+/* Content column: full bleed to the shell edge - the wide ledgers (payroll
+   matrix, trip ledger) need every pixel for their action columns; no cap */
 .main > * {
-  @apply mx-auto w-full max-w-[1360px];
+  @apply mx-auto w-full;
 }
 
 /* 脊宽：与旧 232px 书脊一致；图标收缩 56px（容纳品牌方块+触发钮竖排）。
@@ -296,7 +297,6 @@
   padding: 0;
 }
 .main > .cockpit {
-  max-width: none;
   margin: 0;
 }
 .cockpit {
@@ -466,10 +466,6 @@
 [data-slot="sidebar-group-label"][data-state="open"] > svg {
   transform: rotate(90deg);
   color: #cbd5e1;
-}
-/* Content column: centered and capped so wide ledgers stay readable on ultrawide */
-.main > * {
-  @apply mx-auto w-full max-w-[1360px];
 }
 
 /* ==========================================================================
@@ -762,16 +758,23 @@ td.ctr {
 /* The td itself must stay a table cell: display:flex on a td makes the
    browser wrap it in an anonymous cell that drops out of the row's
    height/vertical alignment. Lay the action items out inline instead. */
+/* Unlayered rules here beat Tailwind's layered utilities, so this display
+   must agree with the shadcn Button (inline-flex + items-center): plain
+   inline-block left an asChild <a> button's label top-aligned (native
+   <button> centers its label regardless, anchors do not) */
 .roster .actions > * {
-  @apply inline-block align-middle;
+  @apply inline-flex items-center align-middle;
 }
 .roster .actions > * + * {
   @apply ml-2.5;
 }
-.roster .actions a {
+/* Leftover bare links only: Button-asChild anchors carry data-slot=button and
+   must keep the variant's own colors (a navy 详情 would otherwise be forced
+   back to route-blue text by this unlayered rule) */
+.roster .actions a:not([data-slot="button"]) {
   @apply font-semibold text-route no-underline;
 }
-.roster .actions a:hover {
+.roster .actions a:not([data-slot="button"]):hover {
   @apply underline;
 }
 .empty {

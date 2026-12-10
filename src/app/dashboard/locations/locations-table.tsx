@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { LocationTypeBadge, StatusPill } from "@/components/badges";
+import { Button } from "@/components/ui/button";
 import { inactiveRowClass, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import { fullAddress } from "@/lib/format";
@@ -71,14 +72,16 @@ export function LocationsTable({
     {
       id: "actions",
       header: "操作",
-      size: 140,
+      size: 118,
       enableResizing: false,
       meta: { cellClass: "actions" },
       cell: ({ row }) => {
         const location = row.original;
         return canWrite ? (
           <>
-            <Link href={`/dashboard/locations?edit=${location.id}`}>编辑</Link>
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/dashboard/locations?edit=${location.id}`}>编辑</Link>
+            </Button>
             <form action={setLocationStatus}>
               <input type="hidden" name="id" value={location.id} />
               <input
@@ -86,7 +89,7 @@ export function LocationsTable({
                 name="status"
                 value={location.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}
               />
-              <SubmitButton className="linklike" pendingLabel="处理中…">
+              <SubmitButton variant="outline" size="xs" pendingLabel="处理中…">
                 {location.status === "ACTIVE" ? "停用" : "启用"}
               </SubmitButton>
             </form>

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { LedgerPanel } from "@/components/ledger";
 import { PeriodPicker } from "@/components/period-picker";
@@ -207,19 +208,23 @@ export default async function PayrollPage({
           <div className="flex items-center gap-2">
             {view === "period" && shownPeriod && (
               <>
-                <Link className="button button-dark" href={`/dashboard/payroll/export?period=${shownPeriod.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>
-                  导出工资表
-                </Link>
-                {!scoped && (
-                  <Link className="button button-quiet" href={`/dashboard/fuel-export?period=${shownPeriod.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>
-                    导出加油
+                <Button asChild>
+                  <Link href={`/dashboard/payroll/export?period=${shownPeriod.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>
+                    导出工资表
                   </Link>
+                </Button>
+                {!scoped && (
+                  <Button variant="outline" asChild>
+                    <Link href={`/dashboard/fuel-export?period=${shownPeriod.start}${chosenDept ? `&dept=${chosenDept}` : ""}`}>
+                      导出加油
+                    </Link>
+                  </Button>
                 )}
               </>
             )}
-            <Link className="button button-quiet" href="/dashboard/trips">
-              行程台账
-            </Link>
+            <Button variant="outline" asChild>
+              <Link href="/dashboard/trips">行程台账</Link>
+            </Button>
           </div>
         }
       />
@@ -337,6 +342,7 @@ export default async function PayrollPage({
               canConfirm={canConfirm}
               canCopy={canVerify && !scoped}
               showDepartment={showDepartment}
+              dept={chosenDept}
               empty="本周期还没有司机有行程；先去录入行程。"
             />
           </LedgerPanel>
@@ -388,6 +394,7 @@ export default async function PayrollPage({
               canConfirm={canConfirm}
               canCopy={canVerify && !scoped}
               showDepartment={showDepartment}
+              dept={chosenDept}
               empty={
                 q || statusFilter !== "all"
                   ? "没有符合条件的工资单。换个筛选条件看看。"

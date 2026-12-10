@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { StatusPill } from "@/components/badges";
+import { Button } from "@/components/ui/button";
 import { inactiveRowClass, LG_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import type { DepartmentRow } from "@/lib/queries/departments";
@@ -80,14 +81,16 @@ export function DepartmentsTable({
     {
       id: "actions",
       header: "操作",
-      size: 128,
+      size: 118,
       enableResizing: false,
       meta: { cellClass: "actions" },
       cell: ({ row }) => {
         const dept = row.original;
         return canWrite ? (
           <>
-            <Link href={`/dashboard/departments?edit=${dept.id}`}>编辑</Link>
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/dashboard/departments?edit=${dept.id}`}>编辑</Link>
+            </Button>
             <form action={setDepartmentStatus}>
               <input type="hidden" name="id" value={dept.id} />
               <input
@@ -95,7 +98,7 @@ export function DepartmentsTable({
                 name="status"
                 value={dept.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}
               />
-              <SubmitButton className="linklike" pendingLabel="处理中…">
+              <SubmitButton variant="outline" size="xs" pendingLabel="处理中…">
                 {dept.status === "ACTIVE" ? "停用" : "启用"}
               </SubmitButton>
             </form>

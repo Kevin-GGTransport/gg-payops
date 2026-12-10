@@ -5,6 +5,7 @@ import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 
 import { StatusPill } from "@/components/badges";
+import { Button } from "@/components/ui/button";
 import { inactiveRowClass, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import { odometerMi } from "@/lib/format";
@@ -108,12 +109,16 @@ export function TrucksTable({
         const truck = row.original;
         return canWrite ? (
           <>
-            <Link href={`/dashboard/trucks?edit=${truck.id}${returnTo ? `&${returnTo}` : ""}`}>
-              编辑
-            </Link>
-            <Link href={`/dashboard/trucks?odo=${truck.id}${returnTo ? `&${returnTo}` : ""}`}>
-              里程
-            </Link>
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/dashboard/trucks?edit=${truck.id}${returnTo ? `&${returnTo}` : ""}`}>
+                编辑
+              </Link>
+            </Button>
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/dashboard/trucks?odo=${truck.id}${returnTo ? `&${returnTo}` : ""}`}>
+                里程
+              </Link>
+            </Button>
             <form action={setTruckStatus}>
               <input type="hidden" name="id" value={truck.id} />
               <input
@@ -122,7 +127,7 @@ export function TrucksTable({
                 value={truck.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}
               />
               <input type="hidden" name="return_to" value={returnTo} />
-              <SubmitButton className="linklike" pendingLabel="处理中…">
+              <SubmitButton variant="outline" size="xs" pendingLabel="处理中…">
                 {truck.status === "ACTIVE" ? "停用" : "启用"}
               </SubmitButton>
             </form>

@@ -10,6 +10,7 @@ import { SubmitButton } from "@/components/submit-button";
 import { StatusActionButton } from "@/components/status-action-button";
 import { DriverTypeBadge, StatementStatusBadge } from "@/components/badges";
 import { PeriodPicker } from "@/components/period-picker";
+import { Button } from "@/components/ui/button";
 import { requirePermission, getLinkedDriverId, getUserDepartmentIds, getUserPermissions } from "@/lib/permissions";
 import { firstValue, type SearchParams } from "@/lib/search-params";
 import { fuel as fmtFuel, miles as fmtMiles, money, shortPeriod, todayIso } from "@/lib/format";
@@ -306,9 +307,18 @@ export default async function DriverPeriodPage({
   // failed save, so the gauge always reads the stored set)
   const feeTotal = feesTotal(feeDetail);
 
+  // Department filter round-trip: the payroll list's 详情 link carries the
+  // active dept so back-navigation returns to the same filtered list.
+  // Digits only (bigint identity) - the payroll page re-validates the id
+  // against the account's visible departments anyway
+  const deptParam = firstValue(sp.dept) ?? "";
+  const backDept = /^\d+$/.test(deptParam) ? deptParam : "";
+  const deptSuffix = backDept ? `&dept=${backDept}` : "";
+
   // Full-path return so verify / per-row delete stays on this sheet
-  const returnTo = `/dashboard/trips/${driver.id}?period=${period.start}`;
-  const navHref = (p: { start: string }) => `/dashboard/trips/${driver.id}?period=${p.start}`;
+  const returnTo = `/dashboard/trips/${driver.id}?period=${period.start}${deptSuffix}`;
+  const navHref = (p: { start: string }) =>
+    `/dashboard/trips/${driver.id}?period=${p.start}${deptSuffix}`;
 
   // 核对 (VERIFIED) keeps tracking the live ledger; only the driver-confirmed
   // DONE sheet is archived - its numbers freeze on the confirmation-time
@@ -439,15 +449,18 @@ export default async function DriverPeriodPage({
           /* One visual system: every secondary action is quiet, exactly one
               dark primary (the status driver) closes the row */
           <div className="flex flex-wrap items-center gap-2">
-            <Link className="button button-quiet" href={`/dashboard/payroll?period=${period.start}`}>
-              返回工资单
-            </Link>
+            <Button variant="outline" asChild>
+              <Link href={`/dashboard/payroll?period=${period.start}${deptSuffix}`}>
+                返回工资单
+              </Link>
+            </Button>
             {canVerify && !readOnly && statement && legs.length > 0 && (
               <ChangeTruckButton
                 statement={statement}
                 trucks={truckOptions}
                 returnTo={returnTo}
-                triggerClassName="button button-quiet"
+                triggerVariant="outline"
+                triggerSize="default"
               />
             )}
             {canVerify && !readOnly && statement && statement.status === "DRAFT" && legs.length > 0 && (
@@ -455,24 +468,29 @@ export default async function DriverPeriodPage({
                 statement={statement}
                 drivers={driverOptions}
                 trucks={truckOptions}
-                triggerClassName="button button-quiet"
+                triggerVariant="outline"
+                triggerSize="default"
               />
             )}
             {!readOnly && (
-              <Link className="button button-quiet" href={`/dashboard/fuel-export?period=${period.start}`}>
-                导出加油
-              </Link>
+              <Button variant="outline" asChild>
+                <Link href={`/dashboard/fuel-export?period=${period.start}${deptSuffix}`}>
+                  导出加油
+                </Link>
+              </Button>
             )}
-            <Link className="button button-quiet" href={`/dashboard/payroll/export?period=${period.start}`}>
-              导出工资表
-            </Link>
+            <Button variant="outline" asChild>
+              <Link href={`/dashboard/payroll/export?period=${period.start}${deptSuffix}`}>
+                导出工资表
+              </Link>
+            </Button>
             {canVerify && statement && statement.status === "DRAFT" && legs.length > 0 && (
               /* Same confirm guard as the payroll list - the header's bare
                  one-click form let a misclick mark the sheet checked */
               <StatusActionButton
                 statementId={statement.id}
                 action={verifyStatement}
-                triggerClass="button button-dark"
+                size="default"
                 labels={{
                   title: "标记核对？",
                   description: "标记核对后数字仍实时跟随行程（不可退回）；司机确认后才会冻结留档。",
@@ -490,7 +508,7 @@ export default async function DriverPeriodPage({
               <StatusActionButton
                 statementId={statement.id}
                 action={confirmDriverStatement}
-                triggerClass="button button-dark"
+                size="default"
                 labels={{
                   title: "标记司机确认？",
                   description: "标记后金额冻结留档、行程只读；如需修改须「退回编辑」后重新确认。",
@@ -508,7 +526,8 @@ export default async function DriverPeriodPage({
               <StatusActionButton
                 statementId={statement.id}
                 action={reopenStatement}
-                triggerClass="button button-quiet"
+                variant="outline"
+                size="default"
                 labels={{
                   title: "退回编辑？",
                   description:
@@ -533,13 +552,13 @@ export default async function DriverPeriodPage({
             selectedLabel={periodLabel(period)}
             todayIso={today}
             totals={periodTotals}
-            hrefBase={`/dashboard/trips/${driver.id}`}
+            hrefBase={`/dashboard/trips/${driver.id}${backDept ? `?dept=${backDept}` : ""}`}
           />
           <Link href={navHref(next)} aria-label="下一周期" className={arrowClass}>›</Link>
         </div>
         <div className="filter-actions">
           {period.start !== defaultWeek.start && (
-            <Link href={`/dashboard/trips/${driver.id}?period=${defaultWeek.start}`}>回到上周</Link>
+            <Link href={`/dashboard/trips/${driver.id}?period=${defaultWeek.start}${deptSuffix}`}>回到上周</Link>
           )}
         </div>
       </div>

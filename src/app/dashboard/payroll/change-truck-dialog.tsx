@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import type { VariantProps } from "class-variance-authority";
 
 import { ComboboxField } from "@/components/combobox-field";
+import type { buttonVariants } from "@/components/ui/button";
 import { DialogFormFooter, SessionActionDialog } from "@/components/statement-action-dialog";
 import { isRedirectError } from "@/lib/action-result";
 import type { StatementStatus } from "@/lib/labels";
@@ -43,13 +45,17 @@ export function ChangeTruckButton({
   statement,
   trucks,
   returnTo,
-  triggerClassName = "linklike",
+  triggerVariant = "outline",
+  triggerSize = "xs",
+  triggerClassName,
   triggerLabel = "改车号"
 }: {
   statement: ChangeTruckStatement;
   trucks: CopyTruckOption[];
   /** Full path the action redirects back to (with ?period=) */
   returnTo: string;
+  triggerVariant?: VariantProps<typeof buttonVariants>["variant"];
+  triggerSize?: VariantProps<typeof buttonVariants>["size"];
   triggerClassName?: string;
   triggerLabel?: string;
 }) {
@@ -63,6 +69,8 @@ export function ChangeTruckButton({
         </>
       }
       triggerLabel={triggerLabel}
+      triggerVariant={triggerVariant}
+      triggerSize={triggerSize}
       triggerClassName={triggerClassName}
     >
       {close => (

@@ -2,8 +2,10 @@
 
 import * as React from "react";
 import { toast } from "sonner";
+import type { VariantProps } from "class-variance-authority";
 
 import { ComboboxField } from "@/components/combobox-field";
+import type { buttonVariants } from "@/components/ui/button";
 import { DialogFormFooter, SessionActionDialog } from "@/components/statement-action-dialog";
 import { isRedirectError } from "@/lib/action-result";
 import { DRIVER_TYPE_LABELS, type DriverType } from "@/lib/labels";
@@ -61,13 +63,17 @@ export function CopyStatementButton({
   statement,
   drivers,
   trucks,
-  triggerClassName = "linklike",
+  triggerVariant = "outline",
+  triggerSize = "xs",
+  triggerClassName,
   triggerLabel = "复制"
 }: {
   statement: CopySourceStatement;
   drivers: CopyDriverOption[];
   trucks: CopyTruckOption[];
-  /** Row actions use linklike; the detail-sheet header uses button button-quiet */
+  /** Row actions stay small muted buttons; the detail-sheet header upsizes */
+  triggerVariant?: VariantProps<typeof buttonVariants>["variant"];
+  triggerSize?: VariantProps<typeof buttonVariants>["size"];
   triggerClassName?: string;
   triggerLabel?: string;
 }) {
@@ -81,6 +87,8 @@ export function CopyStatementButton({
         </>
       }
       triggerLabel={triggerLabel}
+      triggerVariant={triggerVariant}
+      triggerSize={triggerSize}
       triggerClassName={triggerClassName}
     >
       {close => (

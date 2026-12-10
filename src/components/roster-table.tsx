@@ -2,13 +2,16 @@
 /* eslint-disable react-hooks/incompatible-library -- TanStack owns this component's reactivity; React Compiler opts out */
 
 import * as React from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import {
   flexRender,
   getCoreRowModel,
+  getSortedRowModel,
   useReactTable,
   type ColumnDef,
   type ColumnSizingState,
   type RowData,
+  type SortingState,
   type Table as TanstackTable
 } from "@tanstack/react-table";
 
@@ -45,7 +48,9 @@ function notifySizing(table: TanstackTable<unknown>) {
  * TanStack instance wired the shadcn data-table way: column sizing follows
  * the cursor live ("onChange") and persists per storageKey (write debounced -
  * onChange fires per mousemove); a stored size is dropped on double-click so
- * the column falls back to its default.
+ * the column falls back to its default. Sorting is client-side and opt-in
+ * per column: only columns with an accessorFn become sortable (getCanSort
+ * gates on it), so existing id-only columns keep plain headers.
  */
 export function useRosterTable<TData>(options: {
   data: TData[];
@@ -54,6 +59,7 @@ export function useRosterTable<TData>(options: {
 }): TanstackTable<TData> {
   const { data, columns, storageKey } = options;
   const [columnSizing, setColumnSizing] = React.useState<ColumnSizingState>({});
+  const [sorting, setSorting] = React.useState<SortingState>([]);
   const writeTimer = React.useRef<number | undefined>(undefined);
 
   // Restore after mount: server render keeps defaults, so no hydration mismatch
@@ -79,7 +85,9 @@ export function useRosterTable<TData>(options: {
   const table = useReactTable({
     data,
     columns,
-    state: { columnSizing },
+    state: { columnSizing, sorting },
+    onSortingChange: setSorting,
+    getSortedRowModel: getSortedRowModel(),
     onColumnSizingChange: updater => {
       // Stable identity: churn here feeds TanStack's internal state sync loop
       setColumnSizing(prev => {
@@ -171,14 +179,43 @@ export function RosterTable<TData>({
             {headerGroup.headers.map(header => {
               const meta = header.column.columnDef.meta;
               const label = headerLabel(header.column.columnDef.header, header.column.id);
+              const sorted = header.column.getIsSorted();
               return (
                 <TableHead
                   key={header.id}
                   className={cn("col-th", meta?.headerClass)}
+                  aria-sort={
+                    header.column.getCanSort()
+                      ? sorted === "asc"
+                        ? "ascending"
+                        : sorted === "desc"
+                          ? "descending"
+                          : "none"
+                      : undefined
+                  }
                 >
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(header.column.columnDef.header, header.getContext())}
+                  {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                    /* Sort toggle: label + direction glyph, cycles desc-first
+                       (numeric columns read biggest-first); the resizer stays
+                       a sibling so drags never trigger a sort click */
+                    <button
+                      type="button"
+                      className="inline-flex cursor-pointer items-center gap-1 text-left"
+                      onClick={header.column.getToggleSortingHandler()}
+                      aria-label={`按${label}排序`}
+                    >
+                      {flexRender(header.column.columnDef.header, header.getContext())}
+                      {sorted === "asc" ? (
+                        <ArrowUp aria-hidden="true" className="size-3 text-route" />
+                      ) : sorted === "desc" ? (
+                        <ArrowDown aria-hidden="true" className="size-3 text-route" />
+                      ) : (
+                        <ArrowUpDown aria-hidden="true" className="size-3 text-muted-foreground/60" />
+                      )}
+                    </button>
+                  ) : (
+                    flexRender(header.column.columnDef.header, header.getContext())
+                  )}
                   {header.column.getCanResize() && (
                     <Separator
                       decorative={false}

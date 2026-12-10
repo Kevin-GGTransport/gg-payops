@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { StatementStatusBadge } from "@/components/badges";
+import { Button } from "@/components/ui/button";
 import { StatusActionButton } from "@/components/status-action-button";
 import { miles as fmtMiles, money, shortPeriod } from "@/lib/format";
 import type { StatementListRow } from "@/lib/queries/statements";
@@ -17,7 +18,8 @@ function ConfirmCardButton({ statementId }: { statementId: string }) {
     <StatusActionButton
       statementId={statementId}
       action={confirmDriverStatement}
-      triggerClass="button button-dark h-11 flex-1 text-[15px]"
+      size="lg"
+      className="h-11 flex-1 px-4 text-[15px]"
       labels={{
         title: "标记司机确认？",
         description: "标记后金额冻结留档、行程只读；如需修改须「退回编辑」后重新确认。",
@@ -100,12 +102,11 @@ export function StatementCards({
               </strong>
             </div>
             <div className="flex gap-2.5 px-4 py-3">
-              <Link
-                href={`/dashboard/trips/${s.driver_id}?period=${s.period_start}`}
-                className="button button-quiet h-11 flex-1 text-[15px]"
-              >
-                查看详情
-              </Link>
+              <Button className="h-11 flex-1 bg-route text-[15px] hover:bg-route/90" asChild>
+                <Link href={`/dashboard/trips/${s.driver_id}?period=${s.period_start}`}>
+                  查看详情
+                </Link>
+              </Button>
               {canConfirm && s.id && s.status === "VERIFIED" && (
                 <ConfirmCardButton statementId={s.id} />
               )}

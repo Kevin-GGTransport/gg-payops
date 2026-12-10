@@ -7,6 +7,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 import { DriverTypeBadge, OperationBadge, PackageBadge, RoutePair } from "@/components/badges";
 import { SelectAll } from "@/components/select-all";
 import { ConfirmAction } from "@/components/confirm-action";
+import { Button } from "@/components/ui/button";
 import { LG_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import { miles as fmtMiles, money } from "@/lib/format";
 import { submitWithToast } from "@/lib/submit-action";
@@ -153,15 +154,15 @@ export function TripsTable({
     {
       id: "actions",
       header: "操作",
-      size: 88,
+      size: 118,
       enableResizing: false,
       meta: { cellClass: "actions" },
       cell: ({ row }) =>
         edit && !row.original.locked ? (
           <>
-            <button type="button" className="linklike" onClick={() => setEditing(row.original)}>
+            <Button type="button" variant="outline" size="xs" onClick={() => setEditing(row.original)}>
               编辑
-            </button>
+            </Button>
             <ConfirmAction
               danger
               title="删除这条行程？"
@@ -169,9 +170,14 @@ export function TripsTable({
               confirmLabel="删除"
               pendingLabel="删除中…"
               trigger={props => (
-                <button {...props} className="linklike danger">
+                <Button
+                  {...props}
+                  variant="outline"
+                  size="xs"
+                  className="text-destructive hover:text-destructive"
+                >
                   删除
-                </button>
+                </Button>
               )}
               onConfirm={() => {
                 const fd = new FormData();

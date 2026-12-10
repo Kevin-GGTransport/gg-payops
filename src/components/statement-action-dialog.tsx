@@ -1,25 +1,32 @@
 "use client";
 
 import * as React from "react";
+import type { VariantProps } from "class-variance-authority";
 
+import { Button, type buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 /**
  * Session-keyed action dialog: the shared skeleton of the payroll one-pick
  * dialogs (复制工资单 / 改车号). The trigger bumps a session number and the
  * form child is keyed by it, so every open mounts fresh picks with no reset
- * effects - the convention both dialogs duplicated verbatim.
+ * effects - the convention both dialogs duplicated verbatim. The trigger is
+ * a shadcn Button (muted outline in ledger rows; hosts restyle via props).
  */
 export function SessionActionDialog({
   ariaLabel,
   title,
   triggerLabel,
-  triggerClassName = "linklike",
+  triggerVariant = "outline",
+  triggerSize = "xs",
+  triggerClassName,
   children
 }: {
   ariaLabel: string;
   title: React.ReactNode;
   triggerLabel: string;
+  triggerVariant?: VariantProps<typeof buttonVariants>["variant"];
+  triggerSize?: VariantProps<typeof buttonVariants>["size"];
   triggerClassName?: string;
   /** Receives close(); render the form body + footer (keyed remount per open) */
   children: (close: () => void) => React.ReactNode;
@@ -29,13 +36,15 @@ export function SessionActionDialog({
 
   return (
     <>
-      <button
+      <Button
         type="button"
+        variant={triggerVariant}
+        size={triggerSize}
         className={triggerClassName}
         onClick={() => setSession(s => (s ?? 0) + 1)}
       >
         {triggerLabel}
-      </button>
+      </Button>
       <Dialog
         open={session !== null}
         onOpenChange={open => {
@@ -73,17 +82,16 @@ export function DialogFormFooter({
 }) {
   return (
     <div className="flex justify-end gap-2">
-      <button type="button" className="button button-quiet" disabled={pending} onClick={onCancel}>
+      <Button type="button" variant="outline" disabled={pending} onClick={onCancel}>
         取消
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="button button-dark"
         disabled={!canConfirm || pending}
         onClick={onConfirm}
       >
         {pending ? pendingLabel : confirmLabel}
-      </button>
+      </Button>
     </div>
   );
 }

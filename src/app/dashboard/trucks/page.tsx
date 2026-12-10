@@ -292,7 +292,9 @@ export default async function TrucksPage({
                       <input type="hidden" name="truck_id" value={odoTruck?.id ?? ""} />
                       <input type="hidden" name="return_to" value={returnTo} />
                       <ConfirmButton
-                        className="linklike danger"
+                        variant="outline"
+                        size="xs"
+                        className="text-destructive hover:text-destructive"
                         title="删除这条读数？"
                         message="删除后该表显里程记录不可恢复。"
                         danger

@@ -6,6 +6,7 @@ import { type ColumnDef } from "@tanstack/react-table";
 
 import { DriverTypeBadge, StatusPill } from "@/components/badges";
 import { ConfirmAction } from "@/components/confirm-action";
+import { Button } from "@/components/ui/button";
 import { inactiveRowClass, LG_HIDDEN, RosterTable, useRosterTable } from "@/components/roster-table";
 import { SubmitButton } from "@/components/submit-button";
 import { daysUntil } from "@/lib/format";
@@ -38,13 +39,13 @@ export function DriversTable({
     {
       id: "name",
       header: "姓名",
-      size: 152,
+      size: 144,
       cell: ({ row }) => <span className="strong">{row.original.full_name}</span>
     },
     {
       id: "type",
       header: "类型",
-      size: 88,
+      size: 84,
       cell: ({ row }) => <DriverTypeBadge type={row.original.driver_type} />
     },
     ...(showDepartment
@@ -62,7 +63,7 @@ export function DriversTable({
     {
       id: "pricing",
       header: "计价",
-      size: 92,
+      size: 84,
       // Per-leg stays muted noise; a fixed-price mode is worth the emphasis
       cell: ({ row }) => (
         <span
@@ -79,14 +80,14 @@ export function DriversTable({
     {
       id: "phone",
       header: "电话",
-      size: 130,
+      size: 120,
       meta: { headerClass: LG_HIDDEN, cellClass: `mono ${LG_HIDDEN}` },
       cell: ({ row }) => row.original.phone ?? "—"
     },
     {
       id: "license",
       header: "驾照号",
-      size: 152,
+      size: 140,
       meta: { headerClass: LG_HIDDEN, cellClass: `mono ${LG_HIDDEN}` },
       cell: ({ row }) => (
         <>
@@ -118,7 +119,7 @@ export function DriversTable({
     {
       id: "hire",
       header: "入职日期",
-      size: 112,
+      size: 100,
       meta: { headerClass: LG_HIDDEN, cellClass: `mono ${LG_HIDDEN}` },
       cell: ({ row }) => row.original.hire_date ?? "—"
     },
@@ -131,14 +132,16 @@ export function DriversTable({
     {
       id: "actions",
       header: "操作",
-      size: 132,
+      size: 168,
       enableResizing: false,
       meta: { cellClass: "actions" },
       cell: ({ row }) => {
         const driver = row.original;
         return canWrite ? (
           <>
-            <Link href={`/dashboard/drivers?edit=${driver.id}`}>编辑</Link>
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/dashboard/drivers?edit=${driver.id}`}>编辑</Link>
+            </Button>
             <form action={setDriverStatus}>
               <input type="hidden" name="id" value={driver.id} />
               <input
@@ -147,7 +150,7 @@ export function DriversTable({
                 value={driver.status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}
               />
               <input type="hidden" name="return_to" value={returnTo} />
-              <SubmitButton className="linklike" pendingLabel="处理中…">
+              <SubmitButton variant="outline" size="xs" pendingLabel="处理中…">
                 {driver.status === "ACTIVE" ? "停用" : "启用"}
               </SubmitButton>
             </form>
@@ -161,9 +164,14 @@ export function DriversTable({
                 confirmLabel="删除"
                 pendingLabel="删除中…"
                 trigger={props => (
-                  <button {...props} className="linklike danger">
+                  <Button
+                    {...props}
+                    variant="outline"
+                    size="xs"
+                    className="text-destructive hover:text-destructive"
+                  >
                     删除
-                  </button>
+                  </Button>
                 )}
                 onConfirm={() => {
                   const fd = new FormData();

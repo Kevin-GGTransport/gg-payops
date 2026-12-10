@@ -20,6 +20,10 @@ const buttonVariants = cva(
       size: {
         default: "h-9 px-4 py-2",
         sm: "h-8 rounded-md gap-1.5 px-3",
+        // Dense table rows: three xs actions fit ~164px of a fixed ledger
+        // column (sm padding would push the table's minimum width past a
+        // 1440-class window and clip the actions column off-screen)
+        xs: "h-7 rounded-md gap-1 px-2 text-xs",
         lg: "h-10 rounded-md px-6",
         icon: "size-9"
       }

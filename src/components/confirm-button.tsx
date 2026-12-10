@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { useFormStatus } from "react-dom";
+import { type VariantProps } from "class-variance-authority";
+import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -17,24 +19,28 @@ import {
  * confirm()): the trigger opens the dialog and confirming submits the
  * enclosing form via requestSubmit (keeps the React form action wiring).
  * While the form action is in flight the trigger disables + swaps its label,
- * so the submit cannot double-fire.
+ * so the submit cannot double-fire. Styling follows SubmitButton: plain
+ * className or cva variant/size.
  */
 export function ConfirmButton({
   message,
   title = "请确认",
   danger = false,
   children,
+  variant,
+  size,
   className,
   pendingLabel = "处理中…",
   disabled,
   ...rest
-}: React.ComponentProps<"button"> & {
-  message: string;
-  title?: string;
-  /** Destructive confirm button (for delete-style actions) */
-  danger?: boolean;
-  pendingLabel?: string;
-}) {
+}: React.ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & {
+    message: string;
+    title?: string;
+    /** Destructive confirm button (for delete-style actions) */
+    danger?: boolean;
+    pendingLabel?: string;
+  }) {
   const [open, setOpen] = React.useState(false);
   const { pending } = useFormStatus();
   const triggerRef = React.useRef<HTMLButtonElement>(null);
@@ -46,7 +52,7 @@ export function ConfirmButton({
         ref={triggerRef}
         // Always a plain button - the submit only happens on dialog confirm
         type="button"
-        className={className}
+        className={cn(variant || size ? buttonVariants({ variant, size, className }) : className)}
         disabled={pending || disabled}
         onClick={() => setOpen(true)}
       >
