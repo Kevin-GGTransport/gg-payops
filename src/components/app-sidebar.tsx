@@ -147,7 +147,9 @@ export function AppSidebar({
           <SidebarTrigger className="hidden size-8 text-slate-400 hover:bg-white/10 hover:text-white md:inline-flex" />
         </div>
       </SidebarHeader>
-      <SidebarContent>
+      {/* Scrollbar hidden but scrolling stays (Firefox/Chrome via
+          scrollbar-width, Safari via ::-webkit-scrollbar) */}
+      <SidebarContent className="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {showWorkbench ? (
           <SidebarGroup>
             <SidebarGroupContent>
