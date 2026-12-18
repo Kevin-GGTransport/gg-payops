@@ -43,7 +43,7 @@ const COPY_ERROR_MESSAGES: Record<CopyErrorCode, string> = {
   bad_request: "参数缺失，请刷新页面后重试。",
   forbidden: "你的账号没有复制工资单的权限。",
   no_trips: "源工资单本周期没有行程可复制。",
-  source_not_draft: "源工资单已核对或不存在，只有草稿可以复制。",
+  source_not_found: "源工资单不存在或已被删除。",
   target_same: "不能复制给同一个人。",
   target_missing: "目标司机不存在或已停用。",
   target_verified: "目标该周期工资单已核对，不能复制入（改动只会标红）。",
@@ -51,13 +51,13 @@ const COPY_ERROR_MESSAGES: Record<CopyErrorCode, string> = {
 };
 
 /**
- * Copy a draft statement's whole leg set onto another driver. Submission calls
- * the copyStatement action imperatively: a refusal maps its error code to a
- * Chinese message that stays in the dialog, a success redirects from inside
- * the action to the target's detail sheet. Amounts are copied verbatim; when
- * source and target driver types differ (owner pricing ≠ driver pricing) a
- * red warning asks for a manual recheck. The shared SessionActionDialog owns
- * the open/close/session skeleton.
+ * Copy a statement's whole leg set onto another driver, at any lifecycle
+ * status. Submission calls the copyStatement action imperatively: a refusal
+ * maps its error code to a Chinese message that stays in the dialog, a
+ * success redirects from inside the action to the target's detail sheet.
+ * Amounts are copied verbatim; when source and target driver types differ
+ * (owner pricing ≠ driver pricing) a red warning asks for a manual recheck.
+ * The shared SessionActionDialog owns the open/close/session skeleton.
  */
 export function CopyStatementButton({
   statement,

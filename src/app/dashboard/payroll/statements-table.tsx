@@ -209,8 +209,8 @@ export function StatementsTable({
     {
       id: "actions",
       header: "操作",
-      // Three xs buttons (详情 + 复制 + 核对) on one line: 3x40 + 2x10 gap
-      // + 24 cell padding, +4 slack
+      // Three xs buttons (详情 + 复制 + the status verb) on one line: 3x40
+      // + 2x10 gap + 24 cell padding, +4 slack
       size: 168,
       enableResizing: false,
       meta: { cellClass: "actions" },
@@ -235,28 +235,30 @@ export function StatementsTable({
                 详情
               </Link>
             </Button>
+            {/* Copy rides every lifecycle status (it reads the live trips, so
+                a DONE sheet copies its current ledger rows, not the frozen
+                snapshot) and always lands as the target's fresh DRAFT; the
+                source stays untouched. canCopy already implies canVerify. */}
+            {canCopy && s.id && s.leg_count > 0 && (
+              <CopyStatementButton statement={{ ...s, id: s.id }} drivers={drivers} trucks={trucks} />
+            )}
             {canVerify && s.id && s.status === "DRAFT" && s.leg_count > 0 && (
-              <>
-                {canCopy && (
-                  <CopyStatementButton statement={{ ...s, id: s.id }} drivers={drivers} trucks={trucks} />
-                )}
-                {/* One click marks the sheet checked (live tracking stays on;
-                    the confirm guards the misclick) - no detour into the
-                    detail sheet */}
-                <StatusActionButton
-                  statementId={s.id}
-                  action={verifyStatement}
-                  labels={{
-                    title: "标记核对？",
-                    description: "标记核对后数字仍实时跟随行程（不可退回）；司机确认后才会冻结留档。",
-                    confirmLabel: "核对",
-                    pendingLabel: "核对中…",
-                    trigger: "核对",
-                    successToast: "已核对",
-                    failureToast: "核对失败，请重试"
-                  }}
-                />
-              </>
+              /* One click marks the sheet checked (live tracking stays on;
+                 the confirm guards the misclick) - no detour into the
+                 detail sheet */
+              <StatusActionButton
+                statementId={s.id}
+                action={verifyStatement}
+                labels={{
+                  title: "标记核对？",
+                  description: "标记核对后数字仍实时跟随行程（不可退回）；司机确认后才会冻结留档。",
+                  confirmLabel: "核对",
+                  pendingLabel: "核对中…",
+                  trigger: "核对",
+                  successToast: "已核对",
+                  failureToast: "核对失败，请重试"
+                }}
+              />
             )}
             {canConfirm && s.id && s.status === "VERIFIED" && (
               /* Confirmation freezes numbers + snapshot in one shot */

@@ -463,7 +463,10 @@ export default async function DriverPeriodPage({
                 triggerSize="default"
               />
             )}
-            {canVerify && !readOnly && statement && statement.status === "DRAFT" && legs.length > 0 && (
+            {/* Copy works at every lifecycle status (it reads the live trips
+                and lands as the target's fresh DRAFT), so the gate matches
+                the truck change beside it rather than the DRAFT-only verbs */}
+            {canVerify && !readOnly && statement && legs.length > 0 && (
               <CopyStatementButton
                 statement={statement}
                 drivers={driverOptions}

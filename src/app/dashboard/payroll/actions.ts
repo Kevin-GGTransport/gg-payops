@@ -236,20 +236,23 @@ export type CopyErrorCode =
   | "bad_request"
   | "forbidden"
   | "no_trips"
-  | "source_not_draft"
+  | "source_not_found"
   | "target_same"
   | "target_missing"
   | "target_verified"
   | "target_has_trips";
 
 /**
- * Duplicate one DRAFT statement's whole leg set onto another driver. Dates,
- * operations, loads, endpoints, miles and pay_amount are copied verbatim
- * (manual price overrides and package structures survive); only the identity
- * columns are rewritten - driver_id/driver_name to the target, truck_snapshot
- * to the picked truck - and fuel subsidy is re-derived for the TARGET's type
- * at the current ACTIVE rate (same snapshot-at-write rule as entry, never
- * copied: an owner target earns the subsidy, a driver target does not).
+ * Duplicate one statement's whole leg set onto another driver, whatever its
+ * lifecycle status (DRAFT, VERIFIED or DONE - the copy reads the live trips,
+ * so a DONE sheet copies its current ledger rows, not the frozen snapshot).
+ * Dates, operations, loads, endpoints, miles and pay_amount are copied
+ * verbatim (manual price overrides and package structures survive); only the
+ * identity columns are rewritten - driver_id/driver_name to the target,
+ * truck_snapshot to the picked truck - and fuel subsidy is re-derived for the
+ * TARGET's type at the current ACTIVE rate (same snapshot-at-write rule as
+ * entry, never copied: an owner target earns the subsidy, a driver target
+ * does not).
  * Custom fees (like fuel_detail) never ride the copy - they are the driver's
  * personal settlement adjustments, not work records.
  * Source trips stay untouched - this is a copy, not a move.
@@ -309,11 +312,12 @@ export async function copyStatement(
              to_char(period_start, 'YYYY-MM-DD') AS period_start,
              to_char(period_end, 'YYYY-MM-DD') AS period_end
       FROM pay.payroll_statements
-      WHERE id = ${id}::bigint AND status = 'DRAFT'
+      WHERE id = ${id}::bigint
+        AND status IN ('DRAFT', 'VERIFIED', 'DONE')
       LIMIT 1
     `;
     const source = sources[0];
-    if (!source) return { code: "source_not_draft" as const };
+    if (!source) return { code: "source_not_found" as const };
     if (source.driver_id === targetDriverId) return { code: "target_same" as const };
 
     // Lock the target driver row: the serialization point for copies onto the
