@@ -9,13 +9,16 @@
  * the photo import and validation refills use.
  */
 
-const DRAFT_KEY = "payops.entry.draft.v1";
+// Shared sanity bounds (not business caps): mirror the server guards so a
+// corrupted draft can't balloon the form, while never truncating a real sheet
+import {
+  GROUPS_PER_SUBMIT_MAX as MAX_GROUPS,
+  ROWS_PER_GROUP_MAX as MAX_ROWS_PER_GROUP,
+  FUEL_ROWS_MAX as MAX_FUEL_ROWS_PER_GROUP,
+  FEE_ROWS_MAX as MAX_FEE_ROWS_PER_GROUP
+} from "@/lib/entry-limits";
 
-/** Server-side caps mirrored here so a corrupted draft can't balloon the form */
-const MAX_GROUPS = 20;
-const MAX_ROWS_PER_GROUP = 50;
-const MAX_FUEL_ROWS_PER_GROUP = 50;
-const MAX_FEE_ROWS_PER_GROUP = 20;
+const DRAFT_KEY = "payops.entry.draft.v1";
 
 export type DraftRow = {
   trip_date?: string;

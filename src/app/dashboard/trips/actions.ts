@@ -20,6 +20,11 @@ import { periodOf } from "@/lib/period";
 import { todayIso } from "@/lib/format";
 import { getTripById, getTripsByIds, type TripEditRow } from "@/lib/queries/trips";
 import { isIsoDate, str } from "@/lib/action-helpers";
+import {
+  ROWS_PER_GROUP_MAX,
+  FUEL_ROWS_MAX,
+  FEE_ROWS_MAX
+} from "@/lib/entry-limits";
 
 /** Bad or negative numbers fall back to 0 - same lenient semantics as entry */
 function num0(value: string) {
@@ -35,10 +40,9 @@ function backPath(returnTo: string) {
     : `/dashboard/trips${returnTo ? `?${returnTo}` : ""}`;
 }
 
-/** Cap for the detail sheet's appended rows (mirrors the entry sheet's caps) */
-const MAX_NEW_ROWS = 20;
-const MAX_FUEL_ROWS = 50;
-const MAX_FEE_ROWS = 20;
+// Detail-sheet appended rows share the entry sheet's sanity bounds (not
+// business caps): one driver's save = one group's submit
+const MAX_NEW_ROWS = ROWS_PER_GROUP_MAX;
 
 /** Pricing context shared by every edit path: ACTIVE operation codes. The
  *  fuel-subsidy rate is per driver now (department-scoped wage versions) -
@@ -245,7 +249,7 @@ export async function saveStatementSheet(formData: FormData) {
   };
   const fuelCount = Math.min(
     Number.parseInt(str(formData, "f_fuel_row_count"), 10) || 0,
-    MAX_FUEL_ROWS
+    FUEL_ROWS_MAX
   );
   const fuelRows: FuelRow[] = [];
   for (let i = 0; i < fuelCount; i++) {
@@ -271,7 +275,7 @@ export async function saveStatementSheet(formData: FormData) {
   type FeeRow = { no: number; label: string; miles: number; amount: number; note: string };
   const feeCount = Math.min(
     Number.parseInt(str(formData, "f_fee_row_count"), 10) || 0,
-    MAX_FEE_ROWS
+    FEE_ROWS_MAX
   );
   const feeRows: FeeRow[] = [];
   for (let i = 0; i < feeCount; i++) {

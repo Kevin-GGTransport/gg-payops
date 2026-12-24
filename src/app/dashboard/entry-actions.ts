@@ -13,12 +13,13 @@ import { syncStatementsInTx } from "@/lib/statements";
 import { periodOf } from "@/lib/period";
 import { todayIso } from "@/lib/format";
 import { isIsoDate, str } from "@/lib/action-helpers";
-
-const MAX_GROUPS = 20;
-const MAX_ROWS_PER_GROUP = 50;
-const MAX_ROWS_TOTAL = 200;
-const MAX_FUEL_ROWS_PER_GROUP = 50;
-const MAX_FEE_ROWS_PER_GROUP = 20;
+import {
+  GROUPS_PER_SUBMIT_MAX,
+  ROWS_PER_GROUP_MAX,
+  ROWS_PER_SUBMIT_MAX,
+  FUEL_ROWS_MAX,
+  FEE_ROWS_MAX
+} from "@/lib/entry-limits";
 
 type ParsedRow = {
   tripDate: string;
@@ -128,7 +129,7 @@ function packRefill(
       }
     }
     // Fuel-by-state rows ride the same refill (renumbered over content rows)
-    const fuelCount = clampCount(str(formData, `g_${g}_fuel_row_count`), MAX_FUEL_ROWS_PER_GROUP);
+    const fuelCount = clampCount(str(formData, `g_${g}_fuel_row_count`), FUEL_ROWS_MAX);
     let fuelKept = 0;
     for (let i = 0; i < fuelCount; i++) {
       let any = false;
@@ -143,7 +144,7 @@ function packRefill(
     }
     if (fuelKept > 0) params.set(`f_g_${kept}_fuel_row_count`, String(fuelKept));
     // Custom-fee rows ride the same refill (renumbered over content rows)
-    const feeCount = clampCount(str(formData, `g_${g}_fee_row_count`), MAX_FEE_ROWS_PER_GROUP);
+    const feeCount = clampCount(str(formData, `g_${g}_fee_row_count`), FEE_ROWS_MAX);
     let feeKept = 0;
     for (let i = 0; i < feeCount; i++) {
       let any = false;
@@ -220,7 +221,7 @@ function mergeFuelRows(target: ParsedFuelRow[], incoming: ParsedFuelRow[]) {
 export async function addTripsBatch(formData: FormData) {
   await requirePermission("trip.write");
 
-  const groupCount = clampCount(str(formData, "group_count"), MAX_GROUPS);
+  const groupCount = clampCount(str(formData, "group_count"), GROUPS_PER_SUBMIT_MAX);
   if (groupCount === 0) backWithError("no_rows", formData, []);
 
   // A tab's own submit button carries its group index; absent = submit all tabs
@@ -252,8 +253,8 @@ export async function addTripsBatch(formData: FormData) {
   let total = 0;
   for (let g = 0; g < groupCount; g++) {
     const rowCount = Math.min(
-      clampCount(str(formData, `g_${g}_row_count`), MAX_ROWS_PER_GROUP),
-      MAX_ROWS_TOTAL - total
+      clampCount(str(formData, `g_${g}_row_count`), ROWS_PER_GROUP_MAX),
+      ROWS_PER_SUBMIT_MAX - total
     );
     const rows: ParsedRow[] = [];
     for (let i = 0; i < rowCount; i++) {
@@ -295,7 +296,7 @@ export async function addTripsBatch(formData: FormData) {
     // row is legal)
     const fuelRowCount = clampCount(
       str(formData, `g_${g}_fuel_row_count`),
-      MAX_FUEL_ROWS_PER_GROUP
+      FUEL_ROWS_MAX
     );
     const fuelRows: ParsedFuelRow[] = [];
     for (let i = 0; i < fuelRowCount; i++) {
@@ -318,7 +319,7 @@ export async function addTripsBatch(formData: FormData) {
     // Custom-fee section: untouched reserve rows skip the same way
     const feeRowCount = clampCount(
       str(formData, `g_${g}_fee_row_count`),
-      MAX_FEE_ROWS_PER_GROUP
+      FEE_ROWS_MAX
     );
     const feeRows: ParsedFeeRow[] = [];
     for (let i = 0; i < feeRowCount; i++) {
