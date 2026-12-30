@@ -232,10 +232,15 @@ const EditableLegRow = React.memo(function EditableLegRow({
   // 小车 per-stop pricing: the stored count opens as the value
   const [stopValue, setStopValue] = React.useState(String(leg.stop_count ?? 0));
   const [fuelValue, setFuelValue] = React.useState(leg.fuel_gallons ?? "");
-  const [status, setStatus] = React.useState<CalcStatus>("loading");
+  const [status, setStatus] = React.useState<CalcStatus>("idle");
   const [manual, setManual] = React.useState(false);
   // Ignore stale responses after a quick endpoint re-pick
   const requestId = React.useRef(0);
+  // The stored endpoints' miles ARE the stored miles: the mount run must not
+  // measure them (a rule/map figure would overwrite the ledger value, flow
+  // into the day/week subtotals, and ride along once any field on the row
+  // goes dirty and saves). Only a user-picked NEW pair re-measures.
+  const storedPair = React.useRef(`${fromValue} ${toValue}`);
 
   // Sticky manual wage: the stored amount opens as the manual value (it was
   // priced at entry time and must not silently drift on open); hand edits
@@ -244,10 +249,16 @@ const EditableLegRow = React.memo(function EditableLegRow({
 
   // Google-measured miles: every endpoint (re-)pick re-measures, exactly like
   // an entry row; a failed measurement keeps the stored value for hand edits.
-  // The mount-time measure does NOT mark the row dirty - only a user touch
-  // does (the endpoint picks themselves report dirtiness).
+  // The stored pair itself never measures: it keeps the stored miles (the
+  // mount run is a no-op there; picking away and back restores them).
   React.useEffect(() => {
     if (!fromValue || !toValue) return;
+    if (`${fromValue} ${toValue}` === storedPair.current) {
+      setMilesValue(leg.miles || "0");
+      setManual(false);
+      setStatus("idle");
+      return;
+    }
     const id = ++requestId.current;
     let cancelled = false;
     (async () => {
@@ -272,7 +283,7 @@ const EditableLegRow = React.memo(function EditableLegRow({
     return () => {
       cancelled = true;
     };
-  }, [fromValue, toValue]);
+  }, [fromValue, toValue, leg.miles]);
 
   // Free-text endpoints match no price rule (no location id) -> mileage tier
   const wageEndpoint = (value: string) =>

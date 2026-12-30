@@ -6,5 +6,7 @@ export type DistanceResponse = {
   source?: "rule" | "measure";
 };
 
-/** Mileage provenance on the entry/edit surfaces */
-export type CalcStatus = "loading" | "rule" | "auto" | "failed";
+/** Mileage provenance on the entry/edit surfaces. "idle" = no measurement in
+ *  play: stored rows open on their saved miles and must not re-measure until
+ *  the user actually picks a different endpoint pair. */
+export type CalcStatus = "idle" | "loading" | "rule" | "auto" | "failed";
