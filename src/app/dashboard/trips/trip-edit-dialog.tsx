@@ -219,6 +219,33 @@ function EditForm({
     };
   }, [fromValue, toValue, trip.miles]);
 
+  // Explicit re-measure (the 重测 link): pulls today's rule/map figure for the
+  // CURRENT endpoints. Stored rows never measure on their own - this click is
+  // the only way to refresh a settled leg's miles (the dialog save persists
+  // whatever the input holds, no separate dirty tracking here)
+  async function remeasure() {
+    if (!fromValue || !toValue) return;
+    setStatus("loading");
+    const id = ++requestId.current;
+    try {
+      const res = await fetch(
+        `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: DistanceResponse = await res.json();
+      if (id !== requestId.current) return;
+      if (typeof data.miles === "number" && data.miles > 0) {
+        setStatus(data.source === "rule" ? "rule" : "auto");
+        setManual(false);
+        setMilesValue(String(data.miles));
+      } else {
+        setStatus("failed");
+      }
+    } catch {
+      if (id === requestId.current) setStatus("failed");
+    }
+  }
+
   // Free-text endpoints match no price rule (no location id) -> mileage tier
   const wageEndpoint = (value: string) =>
     locations.find(l => `loc:${l.id}` === value) ?? null;
@@ -363,6 +390,11 @@ function EditForm({
             aria-label="行程里程"
             className={`${fieldInput} text-right font-mono`}
           />
+          {fromValue && toValue && (
+            <button type="button" className="linklike" onClick={remeasure}>
+              重测
+            </button>
+          )}
         </DialogField>
         {mileageMode && (
           <DialogField label="停靠点数" hint="小车：工资 = 里程×单价 + 停靠点×停靠价">

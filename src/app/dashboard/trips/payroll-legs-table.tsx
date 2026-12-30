@@ -285,6 +285,35 @@ const EditableLegRow = React.memo(function EditableLegRow({
     };
   }, [fromValue, toValue, leg.miles]);
 
+  // Explicit re-measure (the 重测 link under the input): pulls today's
+  // rule/map figure for the CURRENT endpoints. Stored rows never measure on
+  // their own - this click is the only way to refresh a settled leg's miles.
+  // Dirty only when the value really moves, so a no-op click never pokes the
+  // save bar into "1 处修改".
+  async function remeasure() {
+    if (!fromValue || !toValue) return;
+    setStatus("loading");
+    const id = ++requestId.current;
+    try {
+      const res = await fetch(
+        `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: DistanceResponse = await res.json();
+      if (id !== requestId.current) return;
+      if (typeof data.miles === "number" && data.miles > 0) {
+        setStatus(data.source === "rule" ? "rule" : "auto");
+        setManual(false);
+        if (String(data.miles) !== milesValue) onDirty(leg.id);
+        setMilesValue(String(data.miles));
+      } else {
+        setStatus("failed");
+      }
+    } catch {
+      if (id === requestId.current) setStatus("failed");
+    }
+  }
+
   // Free-text endpoints match no price rule (no location id) -> mileage tier
   const wageEndpoint = (value: string) =>
     locations.find(l => `loc:${l.id}` === value) ?? null;
@@ -507,13 +536,17 @@ const EditableLegRow = React.memo(function EditableLegRow({
           aria-label={`${legLabel}里程`}
           className={`${redIf("miles", cellInputRed, cellInput)} font-mono`}
         />
-        {milesHint && (
+        {(milesHint || (fromValue && toValue)) && (
           <span
             className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""} ${
               phase === "rule" ? "text-route" : ""
             }`}
           >
             {milesHint}
+            {milesHint ? " · " : ""}
+            <button type="button" className="linklike" onClick={remeasure}>
+              重测
+            </button>
           </span>
         )}
       </td>
