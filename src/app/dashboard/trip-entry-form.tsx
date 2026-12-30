@@ -559,6 +559,14 @@ const EntryRow = React.memo(function EntryRow({
   const [manual, setManual] = React.useState(false);
   // Ignore stale responses after a quick endpoint re-pick
   const requestId = React.useRef(0);
+  // Pair whose miles this row already OWNS - a draft that restored endpoints
+  // plus a value, a hand edit, or a completed measure. An owned pair is never
+  // re-measured implicitly (a draft hand edit must survive reloads even
+  // though the carried fromValue prop settles asynchronously after mount);
+  // only an endpoint re-pick (a NEW pair) or the explicit 重测 refreshes it.
+  const settledPair = React.useRef<string | null>(
+    Number(defaults?.miles) > 0 ? `${defaults?.from ?? ""} ${defaults?.to ?? ""}` : null
+  );
 
   // Sticky manual wage: null = auto-follow the rule; once set (hand edit or
   // error restore) basis changes never overwrite it - only "按规则重算" drops back
@@ -590,6 +598,15 @@ const EntryRow = React.memo(function EntryRow({
 
   React.useEffect(() => {
     if (!fromValue || !toValue) return;
+    if (`${fromValue} ${toValue}` === settledPair.current) {
+      // Owned pair: keep the row's miles (draft restore / hand edit). No
+      // measurement in flight, so the hint must not read 测算中 forever
+      setStatus("idle");
+      return;
+    }
+    // Own the pair before fetching: a same-pair re-run (StrictMode double
+    // mount) must not fire a second request
+    settledPair.current = `${fromValue} ${toValue}`;
     const id = ++requestId.current;
     let cancelled = false;
     (async () => {
@@ -619,6 +636,34 @@ const EntryRow = React.memo(function EntryRow({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onDirty is a stable parent callback (useCallback)
   }, [fromValue, toValue]);
+
+  // Explicit re-measure (the 重测 link): pulls today's rule/map figure for
+  // the CURRENT endpoints - the only way to refresh a restored row's miles
+  // besides re-picking an endpoint. Success rides the same draft-persist
+  // onDirty as an automatic measure.
+  async function remeasure() {
+    if (!fromValue || !toValue) return;
+    setStatus("loading");
+    const id = ++requestId.current;
+    try {
+      const res = await fetch(
+        `/api/distance?from=${encodeURIComponent(fromValue)}&to=${encodeURIComponent(toValue)}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: DistanceResponse = await res.json();
+      if (id !== requestId.current) return;
+      if (typeof data.miles === "number" && data.miles > 0) {
+        setStatus(data.source === "rule" ? "rule" : "auto");
+        setManual(false);
+        setMilesValue(String(data.miles));
+        onDirty();
+      } else {
+        setStatus("failed");
+      }
+    } catch {
+      if (id === requestId.current) setStatus("failed");
+    }
+  }
 
   // Free-text endpoints match no price rule (no location id) -> mileage tier
   const wageEndpoint = (value: string) =>
@@ -842,17 +887,24 @@ const EntryRow = React.memo(function EntryRow({
           onChange={e => {
             setMilesValue(e.target.value);
             setManual(true);
+            // A hand edit owns the CURRENT pair - a later restore of the same
+            // pair (draft round-trip) must not measure over it
+            settledPair.current = `${fromValue} ${toValue}`;
           }}
           aria-label={`${legLabel}里程`}
           className={`${cellInput} font-mono`}
         />
-        {milesHint && (
+        {(milesHint || (fromValue && toValue)) && (
           <span
             className={`${cellHint} ${phase === "failed" ? "text-destructive" : ""} ${
               phase === "rule" ? "text-route" : ""
             }`}
           >
             {milesHint}
+            {milesHint ? " · " : ""}
+            <button type="button" className="linklike" onClick={remeasure}>
+              重测
+            </button>
           </span>
         )}
       </td>
