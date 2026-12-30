@@ -240,7 +240,7 @@ const EditableLegRow = React.memo(function EditableLegRow({
   // measure them (a rule/map figure would overwrite the ledger value, flow
   // into the day/week subtotals, and ride along once any field on the row
   // goes dirty and saves). Only a user-picked NEW pair re-measures.
-  const storedPair = React.useRef(`${fromValue} ${toValue}`);
+  const storedPair = React.useRef(`${fromValue} ${toValue}`);
 
   // Sticky manual wage: the stored amount opens as the manual value (it was
   // priced at entry time and must not silently drift on open); hand edits
